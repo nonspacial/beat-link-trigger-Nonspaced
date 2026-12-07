@@ -155,20 +155,26 @@ jobs:
           dist/*.AppImage --help | tee appimage.out
         grep -q 'Beat Link Trigger' appimage.out
 
+    # First on a bare system (no desktop menu directory), where the install must still
+    # succeed, then the way a desktop has it, where the menu entry must appear.
     - name: Test .deb on Ubuntu
       run: |
         docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 bash -euc '
           apt-get update -q
           DEBIAN_FRONTEND=noninteractive apt-get install -y -q /dist/*.deb
-          ls /usr/share/applications | grep beat-link-trigger
-          JAVA_TOOL_OPTIONS=-Djava.awt.headless=true /opt/beat-link-trigger/bin/beat-link-trigger --help | grep "Beat Link Trigger"'
+          JAVA_TOOL_OPTIONS=-Djava.awt.headless=true /opt/beat-link-trigger/bin/beat-link-trigger --help | grep "Beat Link Trigger"
+          mkdir -p /etc/xdg/menus
+          dpkg-reconfigure beat-link-trigger
+          ls /usr/share/applications | grep beat-link-trigger'
 
     - name: Test .rpm on Fedora
       run: |
         docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest bash -euc '
           dnf install -y /dist/*.rpm
-          ls /usr/share/applications | grep beat-link-trigger
-          JAVA_TOOL_OPTIONS=-Djava.awt.headless=true /opt/beat-link-trigger/bin/beat-link-trigger --help | grep "Beat Link Trigger"'
+          JAVA_TOOL_OPTIONS=-Djava.awt.headless=true /opt/beat-link-trigger/bin/beat-link-trigger --help | grep "Beat Link Trigger"
+          mkdir -p /etc/xdg/menus
+          dnf reinstall -y /dist/*.rpm
+          ls /usr/share/applications | grep beat-link-trigger'
 
     - name: Publish release
       if: github.ref_type == 'tag'
