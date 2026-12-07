@@ -91,10 +91,13 @@ jobs:
         restore-keys: |
           ${{ runner.os }}-lein-
 
+    # npm ci (not npm install) leaves package-lock.json untouched, so lein-v
+    # doesn't mark the build -DIRTY.
     - name: Install dependencies
       run: |
         lein -U deps
-        npm install
+        npm ci
+        git status --porcelain
 
     - name: Build überjar
       run: |
@@ -137,6 +140,12 @@ jobs:
     - name: Build AppImage, .deb and .rpm
       run: bash .github/scripts/build_linux_packages.sh appimage deb rpm
 
+    - uses: actions/upload-artifact@v4
+      with:
+        name: linux-packages-${{ env.artifact_version }}
+        path: dist/*
+        if-no-files-found: error
+
     # Each package must install and start on its target distro. --help exits before
     # any window opens, and headless mode means a missing display can't fail it.
     - name: Test AppImage
@@ -149,23 +158,17 @@ jobs:
     - name: Test .deb on Ubuntu
       run: |
         docker run --rm -v "$PWD/dist:/dist:ro" ubuntu:24.04 bash -euc '
-          apt-get update -q >/dev/null
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -q /dist/*.deb >/dev/null
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -q /dist/*.deb
           ls /usr/share/applications | grep beat-link-trigger
           JAVA_TOOL_OPTIONS=-Djava.awt.headless=true /opt/beat-link-trigger/bin/beat-link-trigger --help | grep "Beat Link Trigger"'
 
     - name: Test .rpm on Fedora
       run: |
         docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest bash -euc '
-          dnf install -y -q /dist/*.rpm >/dev/null
+          dnf install -y /dist/*.rpm
           ls /usr/share/applications | grep beat-link-trigger
           JAVA_TOOL_OPTIONS=-Djava.awt.headless=true /opt/beat-link-trigger/bin/beat-link-trigger --help | grep "Beat Link Trigger"'
-
-    - uses: actions/upload-artifact@v4
-      with:
-        name: linux-packages-${{ env.artifact_version }}
-        path: dist/*
-        if-no-files-found: error
 
     - name: Publish release
       if: github.ref_type == 'tag'
