@@ -17,7 +17,7 @@ case "$type" in
         apt-get update -q
         pkg_install() { apt-get install -y -q /dist/*.deb; }
         pkg_remove()  { apt-get remove -y -q "$pkg"; }
-        pkg_installed() { dpkg -s "$pkg" >/dev/null 2>&1; }
+        pkg_installed() { [ "$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null)" = "install ok installed" ]; }
         ;;
     rpm)
         pkg_install() { dnf install -y /dist/*.rpm; }
