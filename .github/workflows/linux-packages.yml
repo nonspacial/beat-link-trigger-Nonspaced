@@ -14,7 +14,11 @@ on:
       - '.github/workflows/linux-packages.yml'
       - '.github/scripts/build_linux_packages.sh'
       - '.github/resources/**'
+      - '.github/scripts/**'
+      - 'doc/modules/ROOT/examples/touchdesigner-osc-*'
+      - 'doc/modules/ROOT/attachments/TouchDesignerOSC.bls'
       - 'project.clj'
+      - 'src/**'
   workflow_dispatch:
 
 permissions:
@@ -114,6 +118,13 @@ jobs:
       run: |
         lein uberjar
         unzip -p target/beat-link-trigger.jar META-INF/MANIFEST.MF | grep -E '^(Implementation-Version|Workspace-Description):'
+
+    # The TouchDesigner OSC show must match its sources and work with this jar.
+    - name: Test the TouchDesigner OSC show
+      run: |
+        python3 .github/scripts/build_touchdesigner_osc_show.py --check
+        java -Djava.awt.headless=true -cp target/beat-link-trigger.jar clojure.main \
+          .github/scripts/test_touchdesigner_osc.clj doc/modules/ROOT/attachments/TouchDesignerOSC.bls
 
     - uses: actions/upload-artifact@v4
       with:
