@@ -1,0 +1,93 @@
+= TouchDesigner OSC
+include::partial$PagePreamble.adoc[]
+
+This show sends what every player is doing to https://derivative.ca[TouchDesigner] as OSC messages: whether each deck is playing, on air, tempo master or synced, its tempo and pitch, where it is in the track, every beat, the track title and artist, and the phrase it is in from rekordbox phrase analysis.
+TouchDesigner's OSC In CHOP turns the numbers into channels you can wire straight into a network, and an OSC In DAT on the same port receives the text.
+Any other OSC receiver can use it too.
+
+It works with every player Beat Link Trigger can see, not just the tempo master (the xref:Integration_TouchDesigner.adoc[TouchDesigner Phrase Information] example sends master beats as JSON instead).
+
+== Using the Show
+
+. Download the xref:attachment$TouchDesignerOSC.bls[show file] and open it in Beat Link Trigger (menu:File[Open Show]).
+. In TouchDesigner, add an *OSC In CHOP* and an *OSC In DAT*, and set the *Network Port* of both to `10000`.
+. Go online in Beat Link Trigger.
+The show sends while it is open, and stops when you close it.
+
+If TouchDesigner runs on another computer, or you want another port, change the <<global-setup-expression,Global Setup Expression>> (menu:Tracks[Edit Global Setup Expression]).
+
+== What It Sends
+
+`_n_` is the player number (1 to 6).
+In the OSC In CHOP each address becomes a channel named without its leading slash, for example `blt/deck/1/bpm`.
+Flags are sent as `1` or `0`.
+
+[cols="2,1,4"]
+|===
+|Address |Type |Value
+
+|`/blt/deck/_n_/playing` |int |`1` while the deck is playing.
+|`/blt/deck/_n_/onair` |int |`1` while the mixer reports the deck's channel as on air.
+|`/blt/deck/_n_/master` |int |`1` while the deck is tempo master.
+|`/blt/deck/_n_/synced` |int |`1` while the deck is in sync mode.
+|`/blt/deck/_n_/bpm` |float |Effective tempo, with pitch applied.
+|`/blt/deck/_n_/pitch` |float |Pitch, in percent.
+|`/blt/deck/_n_/beat` |int |Beat number within the track.
+|`/blt/deck/_n_/time` |float |Seconds into the track, or `-1` when unknown.
+|`/blt/deck/_n_/progress` |float |How far through the track, `0` to `1`.
+|`/blt/deck/_n_/duration` |float |Track length in seconds, `0` when unknown.
+|`/blt/deck/_n_/track` |string, string |Title and artist, empty when no track metadata is available.
+|`/blt/deck/_n_/phrase` |string |Phrase type, for example `high-chorus-1` or `low-verse-2`. Empty without phrase analysis.
+|`/blt/deck/_n_/phraseprogress` |float |How far through the current phrase, `0` to `1`.
+|`/blt/deck/_n_/mood` |string |Track mood from phrase analysis: `High`, `Mid` or `Low`.
+|`/blt/deck/_n_/bank` |string |Track bank from rekordbox Lighting mode, for example `Hot`.
+|`/blt/deck/_n_/barbeat` |int |Sent on every beat: the beat within the bar, `1` to `4`.
+|`/blt/deck/_n_/beatcount` |int |Sent on every beat: goes up by one each time.
+|`/blt/master/deck` |int |Player number of the tempo master, `0` when there is none.
+|`/blt/master/bpm` |float |Master tempo.
+|`/blt/master/barbeat` |int |Sent on every beat from the tempo master: the beat within the bar.
+|`/blt/master/beatcount` |int |Sent on every beat from the tempo master: goes up by one each time.
+|===
+
+Values are sent when they change, checked 30 times a second.
+Everything is sent again every two seconds, so a TouchDesigner started after the show catches up.
+
+=== Reacting to Beats
+
+Beats are sent the moment Beat Link Trigger receives them from the players.
+`barbeat` changes on every beat, so a CHOP Execute DAT watching it for value changes runs on each beat, and comparing it to `1` finds the downbeat.
+When a deck loops a single beat, `barbeat` stays the same, so use `beatcount`, which always goes up.
+
+The Opus Quad sends no beat packets.
+For it, beats are taken from the beat number in its status updates, which arrive about five times a second, so they can be up to about 200 ms late.
+
+=== Phrases
+
+The phrase, mood and bank messages need tracks that rekordbox has run phrase analysis on.
+`phraseprogress` is handy for building things up through a phrase and dropping them at the next one.
+
+== The Code
+
+All the work happens in the Shared Functions.
+The Global Setup Expression starts sending, and the Global Shutdown Expression stops it and tidies up.
+
+[[global-setup-expression]]
+.Global Setup Expression
+[source,clojure,opts=novalidate]
+----
+include::example$touchdesigner-osc-setup.clj[]
+----
+
+.Global Shutdown Expression
+[source,clojure,opts=novalidate]
+----
+include::example$touchdesigner-osc-shutdown.clj[]
+----
+
+.Shared Functions
+[source,clojure,opts=novalidate]
+----
+include::example$touchdesigner-osc-shared.clj[]
+----
+
+To send something else, add a `td-send-changed` call to `td-send-deck`, which runs for each player on every check.
