@@ -55,10 +55,16 @@ def build():
     return buffer.getvalue()
 
 
+def committed_contents():
+    with zipfile.ZipFile(SHOW) as show:
+        return show.read("contents.edn").decode("utf-8")
+
+
 def main():
     data = build()
     if "--check" in sys.argv[1:]:
-        if not SHOW.exists() or SHOW.read_bytes() != data:
+        # Compare what's inside: zip bytes vary with the zlib version.
+        if not SHOW.exists() or committed_contents() != contents_edn():
             print(f"{SHOW.relative_to(ROOT)} is out of date; run {pathlib.Path(__file__).name}", file=sys.stderr)
             return 1
         print(f"{SHOW.relative_to(ROOT)} matches its sources")
