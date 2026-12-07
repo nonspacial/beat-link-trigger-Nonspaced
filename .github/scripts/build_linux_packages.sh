@@ -7,14 +7,15 @@
 #   app_version       numeric version for the package managers, e.g. 8.1.0
 #   app_release       package release number, e.g. 1
 #   artifact_version  version used in the output file names, e.g. 8.1.0-nonspaced1
-#   blt_description, blt_copyright, blt_vendor, blt_java_modules, blt_maintainer, blt_about_url
+#   blt_description, blt_copyright, blt_vendor, blt_java_modules, blt_about_url
+#   blt_packager, blt_maintainer   who builds the .deb/.rpm, and their email
 # The finished packages, a copy of the überjar and SHA256SUMS are written to dist/.
 
 set -euo pipefail
 
 : "${app_version:?}" "${app_release:?}" "${artifact_version:?}"
 : "${blt_description:?}" "${blt_copyright:?}" "${blt_vendor:?}" "${blt_java_modules:?}"
-: "${blt_maintainer:?}" "${blt_about_url:?}"
+: "${blt_packager:?}" "${blt_maintainer:?}" "${blt_about_url:?}"
 
 types=("$@")
 [ ${#types[@]} -eq 0 ] && types=(appimage deb rpm)
@@ -39,7 +40,7 @@ jpackage --type app-image --dest build --name "$pkg" \
 
 installer_args=(--app-image "build/$pkg" --name "$pkg" --dest build
                 --app-version "$app_version" --linux-app-release "$app_release"
-                --description "$blt_description" --copyright "$blt_copyright" --vendor "$blt_vendor"
+                --description "$blt_description" --copyright "$blt_copyright" --vendor "$blt_packager"
                 --resource-dir "$res/linux" --icon "$res/BeatLink.png"
                 --linux-package-name "$pkg" --linux-shortcut --linux-menu-group "AudioVideo;Audio;"
                 --license-file LICENSE --about-url "$blt_about_url")
