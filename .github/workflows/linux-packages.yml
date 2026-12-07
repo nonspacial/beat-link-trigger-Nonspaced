@@ -47,6 +47,11 @@ jobs:
       with:
         fetch-depth: 0
 
+    # On a tag push, actions/checkout stores the pushed tag as a lightweight ref
+    # pointing at the commit. Fetch the real tag objects so lein-v sees it.
+    - name: Fetch annotated tags
+      run: git fetch --force --tags origin
+
     - name: Work out versions
       id: version
       run: |
@@ -100,7 +105,12 @@ jobs:
         npm ci
         git status --porcelain
 
+    # Our releases are tagged on top of upstream's snapshot libraries (beat-link
+    # 8.1.0-SNAPSHOT carries the CDJ-3000X support), so let Leiningen build a
+    # release version that depends on snapshots.
     - name: Build überjar
+      env:
+        LEIN_SNAPSHOTS_IN_RELEASE: 'true'
       run: |
         lein uberjar
         unzip -p target/beat-link-trigger.jar META-INF/MANIFEST.MF | grep -E '^(Implementation-Version|Workspace-Description):'
