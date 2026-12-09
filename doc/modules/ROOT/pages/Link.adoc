@@ -165,7 +165,7 @@ If you want the Ableton Link session to be a full participant on the Pioneer net
 
 [NOTE]
 ====
-In order to do this, Beat Link must be using a standard player number (in the range 1-4), so it can fully participate as a Tempo Master.
+In order to do this, Beat Link must be using a standard player number (in the range 1-4, or 5 or 6 when every player is a CDJ-3000, CDJ-3000X or XDJ-AZ), so it can fully participate as a Tempo Master.
 You turn this on by checking menu:Network[Use Real Player Number].
 
 image:RealPlayerNumber.png[Using a Real Player Number,360,200]

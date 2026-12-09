@@ -1627,11 +1627,12 @@
                                           "cannot be used with the Opus Quad. This request is being canceled.")
                        :title "Cannot Pose as CDJ with Opus Quad" :type :error)
         (.setSelected ^JMenuItem (seesaw/select @trigger-frame [:#send-status]) false))
-      (if (> (.getDeviceNumber virtual-cdj) 4)
+      (if-not (.canSendStatusAs virtual-cdj (.getDeviceNumber virtual-cdj))
         (let [players (count (util/visible-player-numbers))
               options (to-array ["Cancel" "Go Offline"])
               message (str "Beat Link Trigger is using device number " (.getDeviceNumber virtual-cdj)
-                           ".\nTo act like a real player, it needs to use number 1, 2, 3, or 4.\n\n"
+                           ".\nTo act like a real player, it needs to use number 1, 2, 3, or 4\n"
+                           "(or 5 or 6 when every player is a CDJ-3000, CDJ-3000X or XDJ-AZ).\n\n"
                            (if (< players 4)
                              (str "Since there are fewer than 4 CDJs on the network, all you need to do is\n"
                                   "go offline and then back online, and it will be able to use one of the\n"
