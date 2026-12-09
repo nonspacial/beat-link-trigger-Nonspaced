@@ -10,8 +10,8 @@
                  [org.clojure/tools.cli "1.4.256"]
                  [org.deepsymmetry/electro "0.1.4"]
                  ;; Our beat-link fork (players 5 and 6 can send status on CDJ-3000
-                 ;; networks), built by JitPack from github.com/nonspacial/beat-link-Nonspaced.
-                 [com.github.nonspacial/beat-link-Nonspaced "v8.1.0-nonspaced1"]
+                 ;; networks; DJM mixer state), built by JitPack from github.com/nonspacial/beat-link-Nonspaced.
+                 [com.github.nonspacial/beat-link-Nonspaced "v8.1.0-nonspaced2"]
                  [beat-carabiner "8.1.0-SNAPSHOT" :exclusions [org.deepsymmetry/beat-link]]
                  [cheshire "6.2.1"]
                  [cider/cider-nrepl "0.64.1"]

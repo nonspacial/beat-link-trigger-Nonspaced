@@ -81,9 +81,13 @@
 
   (check "Global Setup runs and opens the OSC connection"
          (do (setup nil {:show show}) (some? (:td-client @globals))))
-  (check "Global Shutdown closes it and removes the listeners"
+  (check "Global Setup asks the mixer for its controls by announcing as the PRO DJ LINK Bridge"
+         (and (some? (:td-mixer-listener @globals))
+              (.isRequestingMixerState (org.deepsymmetry.beatlink.VirtualCdj/getInstance))))
+  (check "Global Shutdown closes it, removes the listeners and stops announcing as the bridge"
          (do (shutdown nil {:show show})
-             (every? nil? ((juxt :td-client :td-beat-listener :td-tag-listener) @globals))))
+             (and (every? nil? ((juxt :td-client :td-beat-listener :td-tag-listener :td-mixer-listener) @globals))
+                  (not (.isRequestingMixerState (org.deepsymmetry.beatlink.VirtualCdj/getInstance))))))
 
   ((sym 'td-start) "127.0.0.1" port 30)
   (take!)  ; Nothing is online, so the poll loop sends nothing; clear anything stray.
@@ -261,6 +265,37 @@
     (check "a Mid mood bridge counts as a breakdown and its chorus as a drop"
            (= {"/blt/master/section" ["breakdown"] "/blt/master/nextsection" ["drop"]}
               (select-keys (take!) ["/blt/master/section" "/blt/master/nextsection"]))))
+
+  (let [send-mixer (sym 'td-send-mixer)
+        bytes      (byte-array 248)
+        put        (fn [offset value] (aset-byte bytes offset (unchecked-byte value)))
+        _          (doseq [[i b] (map-indexed vector (.getBytes "DJM-A9"))] (aset-byte bytes (+ 0x0b i) b))
+        _          (doseq [[offset value] {0x02f 255 0x025 128 0x03f 64 0x05d 1 0x0b4 51 0x0b7 255
+                                           0x0c9 6 0x0cb 204 0x0cc 1}]
+                     (put offset value))
+        packet     (java.net.DatagramPacket. bytes 248 (java.net.InetAddress/getLoopbackAddress) 50002)
+        state      (org.deepsymmetry.beatlink.MixerState. packet)]
+    (send-mixer state)
+    (let [messages (take!)]
+      (check "the mixer's controls are sent under /blt/mixer, levels as 0 to 1"
+             (= {"/blt/mixer/ch1/fader"     [(float 1.0)]
+                 "/blt/mixer/ch1/trim"      [(float (/ 128 255.0))]
+                 "/blt/mixer/ch2/eqhi"      [(float (/ 64 255.0))]
+                 "/blt/mixer/ch3/cue"       [1]
+                 "/blt/mixer/ch4/fader"     [(float 0)]
+                 "/blt/mixer/crossfader"    [(float 0.2)]
+                 "/blt/mixer/master"        [(float 1.0)]
+                 "/blt/mixer/beatfx/on"     [1]
+                 "/blt/mixer/beatfx/level"  [(float 0.8)]
+                 "/blt/mixer/beatfx/select" [6]}
+                (select-keys messages ["/blt/mixer/ch1/fader" "/blt/mixer/ch1/trim" "/blt/mixer/ch2/eqhi"
+                                       "/blt/mixer/ch3/cue" "/blt/mixer/ch4/fader" "/blt/mixer/crossfader"
+                                       "/blt/mixer/master" "/blt/mixer/beatfx/on" "/blt/mixer/beatfx/level"
+                                       "/blt/mixer/beatfx/select"])))
+      (check "a four-channel mixer sends four channels"
+             (and (contains? messages "/blt/mixer/ch4/fader") (not (contains? messages "/blt/mixer/ch5/fader")))))
+    (send-mixer state)
+    (check "an unchanged mixer sends nothing" (empty? (take!))))
 
   (let [packet-beat (sym 'td-packet-beat)
         grid        (org.deepsymmetry.beatlink.data.BeatGrid.

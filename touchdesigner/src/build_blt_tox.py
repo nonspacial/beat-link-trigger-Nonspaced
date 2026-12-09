@@ -97,6 +97,18 @@ def build(where):
 	wire(sel, ren)
 	wire(ren, decks)
 
+	# The DJM's controls: ch1/fader, ch1/eqhi, crossfader, beatfx/on, ...
+	# (0 to 1, from the mixer state the show asks the DJM for).
+	sel = place(c.create(selectCHOP, 'select_mixer'), -400, 450)
+	sel.par.chops = osc.name
+	sel.par.channames = 'blt/mixer/*'
+	ren = place(c.create(renameCHOP, 'rename_mixer'), -250, 450)
+	ren.par.renamefrom = 'blt/mixer/*'
+	ren.par.renameto = '*'
+	mixer = place(c.create(nullCHOP, 'mixer'), -100, 450)
+	wire(sel, ren)
+	wire(ren, mixer)
+
 	# Triggers: an envelope per section, phrase, beat and bar, jumping to 1
 	# when the trigger arrives and falling to 0 over Decay seconds. Worked out
 	# from the trigger times on every frame, so none is missed.
@@ -109,9 +121,9 @@ def build(where):
 	for key in ['track', 'artist', 'section', 'nextsection', 'phrase', 'mood', 'masterdeck', 'lastsection', 'lastdeck']:
 		info.appendRow([key, ''])
 
-	outs = [(master, 'master'), (triggers, 'triggers'), (decks, 'decks')]
+	outs = [(master, 'master'), (triggers, 'triggers'), (decks, 'decks'), (mixer, 'mixer')]
 	for i, (src, label) in enumerate(outs):
-		o = place(c.create(outCHOP, 'out_' + label), 300, 300 - i * 150)
+		o = place(c.create(outCHOP, 'out_' + label), 300, 450 - i * 150)
 		o.par.label = label
 		wire(src, o)
 	o = place(c.create(outDAT, 'out_info'), 300, -200)

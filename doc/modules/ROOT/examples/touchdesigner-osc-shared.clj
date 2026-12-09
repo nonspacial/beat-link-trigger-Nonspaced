@@ -417,10 +417,43 @@
       (when-not master
         (td-send-no-master)))))
 
+(defn td-mixer-level
+  "A mixer control's value, 0 to 255, as 0 to 1. Knobs with a center detent
+  (trim, EQ, color) read 0.5 at the center."
+  [value]
+  (float (/ value 255.0)))
+
+(defn td-send-mixer
+  "Sends the state of a DJM's controls under /blt/mixer: every channel's
+  fader, trim, EQ, color, CUE buttons and crossfader assignment, the
+  crossfader, master and booth levels, and Beat FX. The mixer sends this to
+  Pioneer's PRO DJ LINK Bridge; our beat-link announces as the bridge too
+  while td-start is running."
+  [^org.deepsymmetry.beatlink.MixerState state]
+  (doseq [ch (range 1 (inc (.getChannelCount state)))]
+    (let [prefix (str "/blt/mixer/ch" ch "/")]
+      (td-send-changed (str prefix "fader") (td-mixer-level (.getFader state (int ch))))
+      (td-send-changed (str prefix "trim") (td-mixer-level (.getTrim state (int ch))))
+      (td-send-changed (str prefix "eqhi") (td-mixer-level (.getEqHigh state (int ch))))
+      (td-send-changed (str prefix "eqmid") (td-mixer-level (.getEqMid state (int ch))))
+      (td-send-changed (str prefix "eqlow") (td-mixer-level (.getEqLow state (int ch))))
+      (td-send-changed (str prefix "color") (td-mixer-level (.getColor state (int ch))))
+      (td-send-changed (str prefix "cue") (td-flag (.isCueOn state (int ch))))
+      (td-send-changed (str prefix "cueb") (td-flag (.isCueBOn state (int ch))))
+      (td-send-changed (str prefix "xfassign") (int (.getCrossfaderAssign state (int ch))))))
+  (td-send-changed "/blt/mixer/crossfader" (td-mixer-level (.getCrossfader state)))
+  (td-send-changed "/blt/mixer/master" (td-mixer-level (.getMaster state)))
+  (td-send-changed "/blt/mixer/booth" (td-mixer-level (.getBooth state)))
+  (td-send-changed "/blt/mixer/beatfx/on" (td-flag (.isBeatFxOn state)))
+  (td-send-changed "/blt/mixer/beatfx/level" (td-mixer-level (.getBeatFxLevel state)))
+  (td-send-changed "/blt/mixer/beatfx/select" (int (.getBeatFxSelect state)))
+  (td-send-changed "/blt/mixer/beatfx/assign" (int (.getBeatFxAssign state))))
+
 (defn td-stop
   "Stops sending to TouchDesigner and removes everything td-start set up."
   []
-  (let [{:keys [td-running td-beat-listener td-tag-listener td-position-listeners td-client]} @globals]
+  (let [{:keys [td-running td-beat-listener td-tag-listener td-position-listeners td-client
+                td-mixer-listener td-mixer-requested]} @globals]
     (when td-running (reset! td-running false))
     (when td-beat-listener
       (.removeBeatListener (org.deepsymmetry.beatlink.BeatFinder/getInstance) td-beat-listener))
@@ -429,11 +462,14 @@
                                   td-tag-listener ".EXT" "PSSI"))
     (doseq [listener td-position-listeners]
       (.removeTrackPositionListener time-finder listener))
+    (when td-mixer-listener
+      (.removeMixerStateListener virtual-cdj td-mixer-listener)
+      (.setRequestingMixerState virtual-cdj (boolean td-mixer-requested)))
     (when td-client (osc/osc-close td-client))
     (swap! globals dissoc :td-running :td-beat-listener :td-tag-listener :td-client :td-last
            :td-send-failed :td-tick-failed :td-beat-counts :td-master-beat-count :td-status-beats
            :td-phrase-index :td-section-index :td-places :td-last-section :td-trigger-counts
-           :td-position-listeners)))
+           :td-position-listeners :td-mixer-listener :td-mixer-requested :td-mixer-failed)))
 
 (defn td-start
   "Starts sending to an OSC receiver at host and port, checking for changes
@@ -465,6 +501,20 @@
     (swap! globals assoc :td-client (osc/osc-client host port) :td-last {} :td-running running
            :td-beat-listener beat-listener :td-tag-listener tag-listener
            :td-position-listeners position-listeners)
+    ;; The mixer's controls: ask the DJM for them by announcing as the PRO DJ
+    ;; LINK Bridge too, and pass each update on as it arrives.
+    (let [mixer-listener (reify org.deepsymmetry.beatlink.MixerStateListener
+                           (mixerStateReceived [_ state]
+                             (try
+                               (td-send-mixer state)
+                               (catch Throwable t
+                                 (when-not (:td-mixer-failed @globals)  ; Log once, not ten times a second.
+                                   (swap! globals assoc :td-mixer-failed true)
+                                   (timbre/error t "Problem sending mixer state to TouchDesigner"))))))]
+      (swap! globals assoc :td-mixer-listener mixer-listener
+             :td-mixer-requested (.isRequestingMixerState virtual-cdj))
+      (.setRequestingMixerState virtual-cdj true)
+      (.addMixerStateListener virtual-cdj mixer-listener))
     (doseq [[player listener] (map vector (range 1 7) position-listeners)]
       (.addTrackPositionListener time-finder (int player) listener))
     (.addBeatListener (org.deepsymmetry.beatlink.BeatFinder/getInstance) beat-listener)
