@@ -124,6 +124,36 @@ To build up to a drop, watch `beatstonext` while `nextsection` is `drop`: it cou
 Values are sent when they change, checked 30 times a second.
 Everything is sent again every two seconds, so a TouchDesigner started after the show catches up.
 
+[[mixer]]
+=== The Mixer
+
+A DJM-A9, DJM-V10 or DJM-900NXS2 sends the position of every control on it, about four times a second and ten while something moves, but only to Pioneer's PRO DJ LINK Bridge.
+While this show is running, Beat Link Trigger announces itself as the bridge as well (this needs Beat Link Trigger's `nonspaced` build), and passes the mixer on under `/blt/mixer`.
+Levels are `0` to `1`; knobs with a center detent (trim, EQ, color) read `0.5` at the center.
+`_n_` is the channel number, 1 to 4 (1 to 6 on a DJM-V10).
+
+[cols="2,1,4"]
+|===
+|Address |Type |Value
+
+|`/blt/mixer/ch__n__/fader` |float |Channel fader, `0` closed to `1` open.
+|`/blt/mixer/ch__n__/trim` |float |Trim knob.
+|`/blt/mixer/ch__n__/eqhi`, `eqmid`, `eqlow` |float |EQ knobs.
+|`/blt/mixer/ch__n__/color` |float |Color FX knob.
+|`/blt/mixer/ch__n__/cue`, `cueb` |int |`1` while the channel's CUE (A or B) button is on.
+|`/blt/mixer/ch__n__/xfassign` |int |Crossfader assign: `0` thru, `1` A, `2` B.
+|`/blt/mixer/crossfader` |float |Crossfader, `0` at side A to `1` at side B.
+|`/blt/mixer/master` |float |Master level.
+|`/blt/mixer/booth` |float |Booth monitor level.
+|`/blt/mixer/beatfx/on` |int |`1` while Beat FX is on.
+|`/blt/mixer/beatfx/level` |float |Beat FX level/depth knob.
+|`/blt/mixer/beatfx/select` |int |Which Beat FX is chosen (numbered as on the mixer's selector).
+|`/blt/mixer/beatfx/assign` |int |Which channel Beat FX is assigned to.
+|===
+
+The mixer decides whether to talk to a bridge when it first sees one, so if the mixer values don't arrive, take Beat Link Trigger offline for ten seconds and go back online.
+The packet layout and the bridge announcement come from https://github.com/fiverecords/SuperTimecodeConverter[SuperTimecodeConverter], which worked them out from captures of the real bridge.
+
 === Reacting to Beats
 
 Beats are sent the moment Beat Link Trigger receives them from the players.
@@ -164,6 +194,7 @@ Its outputs:
 |`master` |CHOP |The master deck's numbers, named as above without `blt/master/`: `bpm`, `deck`, `beat`, `barbeat`, `sectioncode`, `sectionprogress`, `beatstonext`, `in/drop` and the other `in/` flags, and so on.
 |`triggers` |CHOP |One channel each for `intro`, `verse`, `buildup`, `drop`, `breakdown`, `outro`, `phrase`, `beat` and `bar`: `1` the moment it happens, falling to `0` over Trigger Decay seconds. `beat` follows the master's beats and `bar` its downbeats.
 |`decks` |CHOP |Every deck's numbers, named `deck1/bpm`, `deck1/onair` and so on.
+|`mixer` |CHOP |The DJM's controls (see <<mixer>>), named `ch1/fader`, `ch1/eqlow`, `crossfader`, `beatfx/on` and so on.
 |`info` |DAT |The text: `track`, `artist`, `section`, `nextsection`, `phrase`, `mood`, `masterdeck`, and the last section trigger and the deck it came from (`lastsection`, `lastdeck`).
 |===
 

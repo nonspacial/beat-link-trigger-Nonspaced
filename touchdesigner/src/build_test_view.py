@@ -11,6 +11,10 @@ def onFrameStart(frame):
 	def chan(name):
 		c = master[name]
 		return float(c) if c is not None else 0.0
+	mixer = op('BLT/mixer')
+	def mix(name):
+		c = mixer[name]
+		return float(c) if c is not None else 0.0
 	def cell(key):
 		c = info[key, 1]
 		return c.val if c is not None else ''
@@ -18,11 +22,14 @@ def onFrameStart(frame):
 		'BPM {:.2f}    master deck {}\\n'
 		'{}  ->  {} in {} beats\\n'
 		'{}  -  {}\\n'
-		'last trigger: {} (deck {})'
+		'last trigger: {} (deck {})\\n'
+		'faders {:.2f} {:.2f} {:.2f} {:.2f}   xf {:.2f}   fx {}'
 	).format(chan('bpm'), int(chan('deck')),
 	         cell('section') or '-', cell('nextsection') or '-', int(chan('beatstonext')),
 	         cell('track') or '-', cell('artist') or '-',
-	         cell('lastsection') or '-', cell('lastdeck') or '-')
+	         cell('lastsection') or '-', cell('lastdeck') or '-',
+	         mix('ch1/fader'), mix('ch2/fader'), mix('ch3/fader'), mix('ch4/fader'), mix('crossfader'),
+	         'on' if mix('beatfx/on') else 'off')
 	return
 '''
 
