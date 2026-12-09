@@ -46,7 +46,7 @@ Flags are sent as `1` or `0`.
 |`/blt/deck/_n_/barbeat` |int |Sent on every beat: the beat within the bar, `1` to `4`.
 |`/blt/deck/_n_/beatcount` |int |Sent on every beat: goes up by one each time.
 |`/blt/master/deck` |int |Player number of the tempo master, `0` when there is none.
-|`/blt/master/bpm` |float |Master tempo.
+|`/blt/master/bpm` |float |The master deck's tempo, with pitch applied. `0` when there is no master or it has no track.
 |`/blt/master/barbeat` |int |Sent on every beat from the tempo master: the beat within the bar.
 |`/blt/master/beatcount` |int |Sent on every beat from the tempo master: goes up by one each time.
 |===
@@ -95,14 +95,15 @@ The show turns them into sections:
 |Outro |Outro |`outro`
 |===
 
-Neighbouring phrases that make the same section count as one, so a drop made of four chorus phrases is one drop: `sectionprogress` runs from `0` to `1` across all of it and the drop trigger fires once, at its start.
+Neighboring phrases that make the same section count as one, so a drop made of four chorus phrases is one drop: `sectionprogress` runs from `0` to `1` across all of it and the drop trigger fires once, at its start.
 `trigger/phrase` still fires at each of the four phrases.
 To count a phrase differently (a Mid mood bridge as a verse, say), change `td-phrase-sections` in the Shared Functions.
 
 Triggers fire only when playing carries the master onto the first beat of a section.
-Loading a track, jumping with a hot cue or needle search, or a change of master sends the new section, but no trigger.
+Loading a track, jumping with a hot cue or needle search, jogging while paused, or a change of master sends the new section, but no trigger.
 Looping back over the start of a section fires it again.
-They go out on the master's beat packet, worked out from its position in the track, so they land on the beat.
+They go out as the master's beat packet arrives, so they land on the beat.
+If the beat packet is missed, the next check sends the trigger, at most a thirtieth of a second late.
 The `in/` channels and `section` always say where the master is, whatever got it there.
 
 To build up to a drop, watch `beatstonext` while `nextsection` is `drop`: it counts down to `1` on the last beat before the drop.

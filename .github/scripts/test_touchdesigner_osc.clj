@@ -161,9 +161,15 @@
 
   ;; High mood: intro 1-16, up 17-32, chorus 33-48 and 49-64, down 65-80, chorus 81-96.
   (let [structure (song-structure 3 1 [[1 1 1] [17 2 1] [33 5 1] [49 5 1] [65 3 0] [81 5 1]] 97)
-        place     (sym 'td-send-master-place)
-        track     [1 "SD_SLOT" 1358]
-        at        (fn [beat] (place 3 track beat structure) (take!))
+        update    (sym 'td-update-deck)
+        playing   (+ 0x84 0x40)
+        master    (+ playing 0x20)         ; Tempo master, fader down.
+        on-air    (+ playing 0x08)         ; Fader up, not master.
+        status    (fn [player flags track & {:keys [bpm] :or {bpm 12800}}]
+                    (util/simulate-player-status {:device-number player :f (unchecked-byte flags)
+                                                  :rekordbox track :bpm bpm}))
+        deck      (fn [player flags track beat] (update (status player flags track) beat structure false))
+        at        (fn [beat] (deck 3 master 1358 beat) (take!))
         triggers  (fn [messages] (into {} (filter #(re-find #"/trigger/|/sectionstart" (key %)) messages)))]
     (let [messages (at 30)]
       (check "the master's section, the next section and beats to it are sent"
@@ -174,23 +180,31 @@
                  "/blt/master/in/buildup"   [1]
                  "/blt/master/in/drop"      [0]
                  "/blt/master/phrase"       ["high-up-1"]
-                 "/blt/master/mood"         ["High"]}
+                 "/blt/master/mood"         ["High"]
+                 "/blt/master/bpm"          [(float 128.0)]
+                 "/blt/master/playing"      [1]
+                 "/blt/master/beat"         [30]}
                 (select-keys messages ["/blt/master/section" "/blt/master/sectioncode" "/blt/master/nextsection"
                                        "/blt/master/beatstonext" "/blt/master/in/buildup" "/blt/master/in/drop"
-                                       "/blt/master/phrase" "/blt/master/mood"])))
+                                       "/blt/master/phrase" "/blt/master/mood" "/blt/master/bpm"
+                                       "/blt/master/playing" "/blt/master/beat"])))
       (check "arriving in a section by loading or seeking fires no trigger" (empty? (triggers messages))))
     (at 31)
     (check "playing within a section fires no trigger" (empty? (triggers (at 32))))
-    (let [messages (at 33)]
-      (check "playing onto the first beat of a drop fires the drop and phrase triggers"
-             (= {"/blt/master/sectionstart" ["drop"] "/blt/master/trigger/drop" [1] "/blt/master/trigger/phrase" [1]}
+    ;; The beat packet says 33, a poll a moment later still sees 32, then 33 again:
+    ;; sent back to back, as such a wobble arrives within milliseconds.
+    (deck 3 master 1358 33)
+    (deck 3 master 1358 32)
+    (deck 3 master 1358 33)
+    (let [messages (take!)]
+      (check "the master playing onto the first beat of a drop fires the drop and phrase triggers once"
+             (= {"/blt/master/sectionstart" ["drop" 3] "/blt/master/trigger/drop" [1] "/blt/master/trigger/phrase" [1]}
                 (triggers messages)))
-      (check "the drop's flags and progress change with it"
-             (= {"/blt/master/in/buildup" [0] "/blt/master/in/drop" [1] "/blt/master/sectionprogress" [(float 0)]}
-                (select-keys messages ["/blt/master/in/buildup" "/blt/master/in/drop" "/blt/master/sectionprogress"]))))
-    (at 33)
-    (at 32)
-    (check "the position wobbling a beat back and forward does not fire again" (empty? (triggers (at 33))))
+      (check "the drop's flags and progress change with it, and don't flick back with the wobble"
+             (= {"/blt/master/in/buildup" [0] "/blt/master/in/drop" [1] "/blt/master/sectionprogress" [(float 0)]
+                 "/blt/master/section" ["drop"]}
+                (select-keys messages ["/blt/master/in/buildup" "/blt/master/in/drop" "/blt/master/sectionprogress"
+                                       "/blt/master/section"]))))
     (at 47) (at 48)
     (let [messages (at 49)]
       (check "a new phrase inside the same section fires only the phrase trigger"
@@ -200,31 +214,69 @@
                 (select-keys messages ["/blt/master/sectionprogress" "/blt/master/beatstonext"]))))
     (at 64)
     (check "playing into a breakdown fires its trigger"
-           (= {"/blt/master/sectionstart" ["breakdown"] "/blt/master/trigger/breakdown" [1] "/blt/master/trigger/phrase" [3]}
+           (= {"/blt/master/sectionstart" ["breakdown" 3] "/blt/master/trigger/breakdown" [1]
+               "/blt/master/trigger/phrase" [3]}
               (triggers (at 65))))
     (at 80)
     (check "playing out of the breakdown fires the second drop" (= [2] (get (triggers (at 81)) "/blt/master/trigger/drop")))
     (at 77) (at 78) (at 79) (at 80)
     (check "looping back over a drop fires it again" (= [3] (get (triggers (at 81)) "/blt/master/trigger/drop")))
-    (place 2 [1 "SD_SLOT" 99] 80 structure)
-    (take!)
-    (let [messages (at 81)]
-      (check "when the master changes, the new master's place is sent but no trigger"
+    (at 77) (at 78) (at 79) (at 80)
+    (deck 3 (- master 0x40) 1358 81)
+    (check "moving onto a section while paused (jogging or holding CUE) fires no trigger" (empty? (triggers (take!))))
+
+    (deck 2 playing 99 31) (deck 2 playing 99 32) (deck 2 playing 99 33)
+    (check "a deck that is neither master nor on air fires nothing when it reaches a drop" (empty? (triggers (take!))))
+    (deck 2 on-air 99 34)
+    (check "bringing its fader up soon after the drop fires the drop then, without a phrase trigger"
+           (= {"/blt/master/sectionstart" ["drop" 2] "/blt/master/trigger/drop" [4]} (triggers (take!))))
+    (deck 4 playing 98 32) (deck 4 playing 98 33) (take!)
+    (deck 4 (+ master 0x08) 98 37)
+    (check "handing master to a deck just after its drop fires the drop"
+           (= ["drop" 4] (get (triggers (take!)) "/blt/master/sectionstart")))
+    (deck 5 playing 97 32) (deck 5 playing 97 33) (take!)
+    (deck 5 on-air 97 42)
+    (check "going on air more than two bars after the drop fires nothing" (empty? (triggers (take!))))
+    (deck 1 on-air 96 32) (deck 6 on-air 95 32) (take!)
+    (deck 1 on-air 96 33) (deck 6 on-air 95 33)
+    (check "two decks reaching their drops together fire one drop"
+           (= [6] (get (triggers (take!)) "/blt/master/trigger/drop")))
+
+    (let [messages (do (deck 3 master 2000 81) (take!))]
+      (check "a master that arrives already in a drop sends the drop but no trigger"
              (and (= ["drop"] (get messages "/blt/master/section")) (empty? (triggers messages))))
       (check "the last section has no next section"
              (= {"/blt/master/nextsection" [""] "/blt/master/beatstonext" [0]}
-                (select-keys messages ["/blt/master/nextsection" "/blt/master/beatstonext"])))))
+                (select-keys messages ["/blt/master/nextsection" "/blt/master/beatstonext"]))))
+    (update (status 3 master 0 :bpm 65535) 0 nil false)
+    (check "a master deck with no track sends 0 BPM" (= [(float 0.0)] (get (take!) "/blt/master/bpm")))
+    ((sym 'td-send-no-master))
+    (check "with no master, the master values empty"
+           (= {"/blt/master/playing" [0]} (select-keys (take!) ["/blt/master/playing"]))))
 
   (let [structure (song-structure 2 2 [[1 1 1] [17 2 1] [33 8 1] [49 9 1]] 65)  ; Mid mood: intro, verse, bridge, chorus.
-        place     (sym 'td-send-master-place)]
-    (place 2 [1 "SD_SLOT" 7] 40 structure)
+        update    (sym 'td-update-deck)]
+    (update (util/simulate-player-status {:device-number 2 :f (unchecked-byte (+ 0x84 0x40 0x20)) :rekordbox 7})
+            40 structure false)
     (check "a Mid mood bridge counts as a breakdown and its chorus as a drop"
            (= {"/blt/master/section" ["breakdown"] "/blt/master/nextsection" ["drop"]}
               (select-keys (take!) ["/blt/master/section" "/blt/master/nextsection"]))))
 
+  (let [packet-beat (sym 'td-packet-beat)
+        grid        (org.deepsymmetry.beatlink.data.BeatGrid.
+                     nil (int-array [1 2 3 4 1 2 3 4]) (int-array (repeat 8 12800)) (long-array (map #(* 469 %) (range 8))))
+        position    (fn [n] (org.deepsymmetry.beatlink.data.TrackPositionUpdate. 0 0 n true true 1.0 false grid))
+        packet      (fn [bar] (util/simulate-beat {:device-number 1 :beat bar}))]
+    (check "a beat packet's beat is taken from beat-link when it agrees with the packet"
+           (= 5 (packet-beat (packet 1) (position 5))))
+    (check "when beat-link repeats the previous beat, the packet's place in the bar moves it on"
+           (= 5 (packet-beat (packet 1) (position 4))))
+    (check "a roll on one beat keeps that beat"
+           (= 4 (packet-beat (packet 4) (position 4)))))
+
   ((sym 'td-stop))
   (check "stopping removes the position listeners and the master's state"
-         (every? nil? ((juxt :td-position-listeners :td-follow :td-section-index) @globals)))
+         (every? nil? ((juxt :td-position-listeners :td-places :td-section-index) @globals)))
   (osc/osc-close server)
   (println (if (zero? @failures) "All TouchDesigner OSC checks passed" (str @failures " check(s) failed")))
   (shutdown-agents)
