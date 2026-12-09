@@ -73,9 +73,9 @@ They need a player to be tempo master: press btn:[MASTER] (or btn:[BEAT SYNC]) o
 |`/blt/master/sectionprogress` |float |How far through the section, `0` to `1`.
 |`/blt/master/nextsection` |string |The section that comes next, empty in the last one.
 |`/blt/master/beatstonext` |int |Beats until the next section starts, `0` in the last one.
-|`/blt/master/trigger/_section_` |int |Sent on the beat a section starts, for example `/blt/master/trigger/drop`. Goes up by one each time.
-|`/blt/master/trigger/phrase` |int |Sent on the beat every phrase starts. Goes up by one each time.
-|`/blt/master/sectionstart` |string |Sent with each section trigger: the name of the section that started.
+|`/blt/master/trigger/_section_` |int |Sent on the beat a section starts on the master or an on-air deck, for example `/blt/master/trigger/drop` (see <<triggers>>). Goes up by one each time.
+|`/blt/master/trigger/phrase` |int |Sent on the beat every phrase starts on the master. Goes up by one each time.
+|`/blt/master/sectionstart` |string, int |Sent with each section trigger: the name of the section that started, and the player it started on.
 |===
 
 ==== Sections
@@ -99,11 +99,24 @@ Neighboring phrases that make the same section count as one, so a drop made of f
 `trigger/phrase` still fires at each of the four phrases.
 To count a phrase differently (a Mid mood bridge as a verse, say), change `td-phrase-sections` in the Shared Functions.
 
-Triggers fire only when playing carries the master onto the first beat of a section.
-Loading a track, jumping with a hot cue or needle search, jogging while paused, or a change of master sends the new section, but no trigger.
+[[triggers]]
+==== Triggers
+
+A section trigger fires when playing carries a deck onto the first beat of a section, and that deck is the tempo master or on air.
+So a drop fires on the master, and also on a deck whose fader is up while the master is still the other track.
+A deck that is neither still counts: if it goes on air or becomes master within two bars of the section starting, the trigger fires at that moment.
+That covers bringing the fader up on the incoming track's drop and moving master across just after.
+The same section starting twice within half a second fires once, so two synced decks dropping together make one drop.
+Phrase triggers fire for the master only.
+
+Loading a track, jumping with a hot cue or needle search, or jogging while paused moves a deck without firing anything.
 Looping back over the start of a section fires it again.
-They go out as the master's beat packet arrives, so they land on the beat.
-If the beat packet is missed, the next check sends the trigger, at most a thirtieth of a second late.
+
+Triggers go out as the deck's beat packet arrives, so they land on the beat.
+If a beat packet is missed, the next check sends the trigger, at most a thirtieth of a second late.
+On a DJM-A9, a channel showed as on air only with its fader up, the master level up and the deck playing.
+
+To change the two-bar allowance, set `td-late-beats` in the Shared Functions.
 The `in/` channels and `section` always say where the master is, whatever got it there.
 
 To build up to a drop, watch `beatstonext` while `nextsection` is `drop`: it counts down to `1` on the last beat before the drop.

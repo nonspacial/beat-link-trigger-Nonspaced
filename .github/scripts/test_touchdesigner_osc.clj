@@ -168,7 +168,7 @@
         status    (fn [player flags track & {:keys [bpm] :or {bpm 12800}}]
                     (util/simulate-player-status {:device-number player :f (unchecked-byte flags)
                                                   :rekordbox track :bpm bpm}))
-        deck      (fn [player flags track beat] (update (status player flags track) beat structure false))
+        deck      (fn [player flags track beat] (update (status player flags track) beat structure false (pos? (bit-and flags 0x20))))
         at        (fn [beat] (deck 3 master 1358 beat) (take!))
         triggers  (fn [messages] (into {} (filter #(re-find #"/trigger/|/sectionstart" (key %)) messages)))]
     (let [messages (at 30)]
@@ -248,7 +248,7 @@
       (check "the last section has no next section"
              (= {"/blt/master/nextsection" [""] "/blt/master/beatstonext" [0]}
                 (select-keys messages ["/blt/master/nextsection" "/blt/master/beatstonext"]))))
-    (update (status 3 master 0 :bpm 65535) 0 nil false)
+    (update (status 3 master 0 :bpm 65535) 0 nil false true)
     (check "a master deck with no track sends 0 BPM" (= [(float 0.0)] (get (take!) "/blt/master/bpm")))
     ((sym 'td-send-no-master))
     (check "with no master, the master values empty"
@@ -257,7 +257,7 @@
   (let [structure (song-structure 2 2 [[1 1 1] [17 2 1] [33 8 1] [49 9 1]] 65)  ; Mid mood: intro, verse, bridge, chorus.
         update    (sym 'td-update-deck)]
     (update (util/simulate-player-status {:device-number 2 :f (unchecked-byte (+ 0x84 0x40 0x20)) :rekordbox 7})
-            40 structure false)
+            40 structure false true)
     (check "a Mid mood bridge counts as a breakdown and its chorus as a drop"
            (= {"/blt/master/section" ["breakdown"] "/blt/master/nextsection" ["drop"]}
               (select-keys (take!) ["/blt/master/section" "/blt/master/nextsection"]))))

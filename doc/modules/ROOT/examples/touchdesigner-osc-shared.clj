@@ -311,18 +311,18 @@
 
 (defn td-update-deck
   "Follows where one deck is in its track, from its latest status. `beat`
-  is the beat it is on, `structure` its phrase analysis, and `packet?`
-  true when a beat packet just started that beat (so the deck is playing).
+  is the beat it is on, `structure` its phrase analysis, `packet?` true
+  when a beat packet just started that beat (so the deck is playing), and
+  `master?` whether it is the tempo master.
 
   Section triggers fire for a deck that is master or on air. A section
   that starts while the deck is neither fires later if the deck becomes
   master or goes on air within td-late-beats of its start. Phrase
   triggers fire for the master only. When the deck is master, everything
   under /blt/master is sent from it."
-  [^CdjStatus status beat structure packet?]
+  [^CdjStatus status beat structure packet? master?]
   (let [player   (.getDeviceNumber status)
         track    [(.getTrackSourcePlayer status) (str (.getTrackSourceSlot status)) (.getRekordboxId status)]
-        master?  (.isTempoMaster status)
         live?    (or master? (.isOnAir status))
         phrases  (when structure (td-phrase-index player structure))
         sections (when structure (td-section-index player structure))
@@ -371,20 +371,6 @@
     (when (instance? CdjStatus master)
       (.getDeviceNumber master))))
 
-(defn td-beat-now
-  "Works out which beat a player is on from its position in the track, which
-  is more up to date than the beat number in its status updates. Falls back
-  to that beat number when the position or beat grid is unknown."
-  [player ^CdjStatus status]
-  (or (when (.isRunning time-finder)
-        (when-let [^org.deepsymmetry.beatlink.data.TrackPositionUpdate position
-                   (.getLatestPositionFor time-finder (int player))]
-          (when-let [grid (.beatGrid position)]
-            (let [millis (.getTimeFor time-finder (int player))]
-              (when-not (neg? millis)
-                (max 0 (.findBeatAtTime grid millis)))))))
-      (max 0 (.getBeatNumber status))))
-
 (defn td-packet-beat
   "The beat a beat packet starts. beat-link works it out from the last
   position it knew, and when no status update came between two beats it
@@ -406,11 +392,17 @@
 (defn td-follow
   "Follows one player from its latest status: where it is in its track, its
   section triggers, and the master values if it is master. `beat` is the
-  beat a beat packet from it just started, or nil when polling."
+  beat a beat packet from it just started, or nil when polling, which uses
+  the beat number the player reports. (beat-link's interpolated position
+  can run a whole beat behind on some tracks; the player's own count
+  catches up within about 150 ms of each beat packet, which the wobble
+  allowance in td-step covers.) The master is the one VirtualCdj names,
+  so two players both claiming it during a handoff don't fight."
   [player beat]
   (let [status (.getLatestStatusFor virtual-cdj (int player))]
     (when (instance? CdjStatus status)
-      (td-update-deck status (or beat (td-beat-now player status)) (td-song-structure player) (some? beat)))))
+      (td-update-deck status (or beat (max 0 (.getBeatNumber ^CdjStatus status))) (td-song-structure player)
+                      (some? beat) (= player (td-master-deck))))))
 
 (defn td-tick
   "Sends everything that has changed since the last tick."
