@@ -5,6 +5,8 @@ This show sends what every player is doing to https://derivative.ca[TouchDesigne
 TouchDesigner's OSC In CHOP turns the numbers into channels you can wire straight into a network, and an OSC In DAT on the same port receives the text.
 Any other OSC receiver can use it too.
 
+It also follows the tempo master deck, and tells TouchDesigner which section of the track the master is in (intro, verse, buildup, drop, breakdown or outro), what comes next and how many beats away it is, with a trigger on the beat each drop, breakdown or other section starts.
+
 It works with every player Beat Link Trigger can see, not just the tempo master (the xref:Integration_TouchDesigner.adoc[TouchDesigner Phrase Information] example sends master beats as JSON instead).
 
 == Using the Show
@@ -30,7 +32,7 @@ Flags are sent as `1` or `0`.
 |`/blt/deck/_n_/onair` |int |`1` while the mixer reports the deck's channel as on air.
 |`/blt/deck/_n_/master` |int |`1` while the deck is tempo master.
 |`/blt/deck/_n_/synced` |int |`1` while the deck is in sync mode.
-|`/blt/deck/_n_/bpm` |float |Effective tempo, with pitch applied.
+|`/blt/deck/_n_/bpm` |float |Effective tempo, with pitch applied. `0` when no track is loaded.
 |`/blt/deck/_n_/pitch` |float |Pitch, in percent.
 |`/blt/deck/_n_/beat` |int |Beat number within the track.
 |`/blt/deck/_n_/time` |float |Seconds into the track, or `-1` when unknown.
@@ -44,10 +46,80 @@ Flags are sent as `1` or `0`.
 |`/blt/deck/_n_/barbeat` |int |Sent on every beat: the beat within the bar, `1` to `4`.
 |`/blt/deck/_n_/beatcount` |int |Sent on every beat: goes up by one each time.
 |`/blt/master/deck` |int |Player number of the tempo master, `0` when there is none.
-|`/blt/master/bpm` |float |Master tempo.
+|`/blt/master/bpm` |float |The master deck's tempo, with pitch applied. `0` when there is no master or it has no track.
 |`/blt/master/barbeat` |int |Sent on every beat from the tempo master: the beat within the bar.
 |`/blt/master/beatcount` |int |Sent on every beat from the tempo master: goes up by one each time.
 |===
+
+[[master-deck]]
+=== The Master Deck
+
+These follow whichever player is tempo master, and switch to the new master as soon as it changes, so TouchDesigner always reacts to the track the room is hearing at the master tempo.
+They need a player to be tempo master: press btn:[MASTER] (or btn:[BEAT SYNC]) on a player.
+
+[cols="2,1,4"]
+|===
+|Address |Type |Value
+
+|`/blt/master/track` |string, string |Title and artist of the master's track.
+|`/blt/master/playing` |int |`1` while the master deck is playing.
+|`/blt/master/beat` |int |Beat number within the master's track.
+|`/blt/master/phrase` |string |The rekordbox phrase the master is in, for example `high-up-2`.
+|`/blt/master/phraseprogress` |float |How far through that phrase, `0` to `1`.
+|`/blt/master/mood` |string |Track mood from phrase analysis: `High`, `Mid` or `Low`.
+|`/blt/master/section` |string |The section the master is in: `intro`, `verse`, `buildup`, `drop`, `breakdown` or `outro`. Empty without phrase analysis.
+|`/blt/master/sectioncode` |int |The same as a number for CHOPs: `1` intro, `2` verse, `3` buildup, `4` drop, `5` breakdown, `6` outro, `0` none.
+|`/blt/master/in/_section_` |int |One channel per section, `1` while the master is in it, for example `/blt/master/in/drop`.
+|`/blt/master/sectionprogress` |float |How far through the section, `0` to `1`.
+|`/blt/master/nextsection` |string |The section that comes next, empty in the last one.
+|`/blt/master/beatstonext` |int |Beats until the next section starts, `0` in the last one.
+|`/blt/master/trigger/_section_` |int |Sent on the beat a section starts on the master or an on-air deck, for example `/blt/master/trigger/drop` (see <<triggers>>). Goes up by one each time.
+|`/blt/master/trigger/phrase` |int |Sent on the beat every phrase starts on the master. Goes up by one each time.
+|`/blt/master/sectionstart` |string, int |Sent with each section trigger: the name of the section that started, and the player it started on.
+|===
+
+==== Sections
+
+rekordbox phrase analysis names phrases by the track's mood.
+The show turns them into sections:
+
+[cols="1,1,1"]
+|===
+|High mood phrase |Mid and Low mood phrase |Section
+
+|Intro |Intro |`intro`
+| |Verse |`verse`
+|Up | |`buildup`
+|Chorus |Chorus |`drop`
+|Down |Bridge |`breakdown`
+|Outro |Outro |`outro`
+|===
+
+Neighboring phrases that make the same section count as one, so a drop made of four chorus phrases is one drop: `sectionprogress` runs from `0` to `1` across all of it and the drop trigger fires once, at its start.
+`trigger/phrase` still fires at each of the four phrases.
+To count a phrase differently (a Mid mood bridge as a verse, say), change `td-phrase-sections` in the Shared Functions.
+
+[[triggers]]
+==== Triggers
+
+A section trigger fires when playing carries a deck onto the first beat of a section, and that deck is the tempo master or on air.
+So a drop fires on the master, and also on a deck whose fader is up while the master is still the other track.
+A deck that is neither still counts: if it goes on air or becomes master within two bars of the section starting, the trigger fires at that moment.
+That covers bringing the fader up on the incoming track's drop and moving master across just after.
+The same section starting twice within half a second fires once, so two synced decks dropping together make one drop.
+Phrase triggers fire for the master only.
+
+Loading a track, jumping with a hot cue or needle search, or jogging while paused moves a deck without firing anything.
+Looping back over the start of a section fires it again.
+
+Triggers go out as the deck's beat packet arrives, so they land on the beat.
+If a beat packet is missed, the next check sends the trigger, at most a thirtieth of a second late.
+On a DJM-A9, a channel showed as on air only with its fader up, the master level up and the deck playing.
+
+To change the two-bar allowance, set `td-late-beats` in the Shared Functions.
+The `in/` channels and `section` always say where the master is, whatever got it there.
+
+To build up to a drop, watch `beatstonext` while `nextsection` is `drop`: it counts down to `1` on the last beat before the drop.
 
 Values are sent when they change, checked 30 times a second.
 Everything is sent again every two seconds, so a TouchDesigner started after the show catches up.
@@ -90,4 +162,4 @@ include::example$touchdesigner-osc-shutdown.clj[]
 include::example$touchdesigner-osc-shared.clj[]
 ----
 
-To send something else, add a `td-send-changed` call to `td-send-deck`, which runs for each player on every check.
+To send something else, add a `td-send-changed` call to `td-send-deck`, which runs for each player on every check, or to `td-follow-master` for the master deck.
