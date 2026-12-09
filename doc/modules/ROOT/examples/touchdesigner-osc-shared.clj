@@ -99,6 +99,12 @@
       (when-let [tag (.getLatestTrackAnalysisFor finder (int player) ".EXT" "PSSI")]
         (.body tag)))))
 
+(defn td-bpm
+  "The tempo a player is playing at, pitch included. Players with no track
+  loaded report a placeholder tempo of 655.35 BPM; this returns 0 for them."
+  [^CdjStatus status]
+  (if (= 65535 (.getBpm status)) 0 (.getEffectiveTempo status)))
+
 (defn td-send-deck
   "Sends the state of one player, from its latest status update."
   [^CdjStatus status]
@@ -113,7 +119,7 @@
     (td-send-changed (str prefix "/onair") (td-flag (.isOnAir status)))
     (td-send-changed (str prefix "/master") (td-flag (.isTempoMaster status)))
     (td-send-changed (str prefix "/synced") (td-flag (.isSynced status)))
-    (td-send-changed (str prefix "/bpm") (float (.getEffectiveTempo status)))
+    (td-send-changed (str prefix "/bpm") (float (td-bpm status)))
     (td-send-changed (str prefix "/pitch") (float (Util/pitchToPercentage (.getPitch status))))
     (td-send-changed (str prefix "/beat") (int beat))
     (td-send-changed (str prefix "/time") (float (if (neg? millis) -1 (/ millis 1000.0))))
@@ -137,12 +143,167 @@
         (when (and (.isPlaying status) last-beat (pos? beat) (not= beat last-beat))
           (td-beat player (.getBeatWithinBar status) (.isTempoMaster status)))))))
 
-(defn td-send-master
-  "Sends which player is tempo master and the master tempo."
+;; The master deck: everything under /blt/master follows whichever player
+;; is tempo master, and switches to the new one when the master changes.
+
+(def td-sections
+  "The sections sent for the master deck, and the number sent for each in
+  /blt/master/sectioncode. 0 means there is no phrase analysis."
+  ["intro" "verse" "buildup" "drop" "breakdown" "outro"])
+
+(def td-phrase-sections
+  "Which section each kind of rekordbox phrase counts as. The kind is the
+  phrase type without its mood and number, so high-up-2 is \"up\". High mood
+  tracks use intro, up, down, chorus and outro; Mid and Low mood tracks use
+  intro, verse, bridge, chorus and outro. Change these to taste."
+  {"intro"  "intro"
+   "up"     "buildup"
+   "down"   "breakdown"
+   "chorus" "drop"
+   "verse"  "verse"
+   "bridge" "breakdown"
+   "outro"  "outro"})
+
+(defn td-phrase-section
+  "Returns the section (from td-phrase-sections) that a phrase counts as."
+  [entry]
+  (when-let [kind (util/phrase-type-keyword entry)]
+    (get td-phrase-sections (second (re-matches #"[a-z]+-([a-z]+)(?:-\d+)?" (name kind))))))
+
+(defn td-section-index
+  "Builds the sections of a track: a vector of [section start-beat end-beat],
+  joining neighbouring phrases that count as the same section, so a drop
+  made of four chorus phrases is one drop. Cached per player like the
+  phrase index it is built from."
+  [player structure]
+  (let [phrases                   (td-phrase-index player structure)
+        [cached-phrases sections] (get-in @globals [:td-section-index player])]
+    (if (identical? cached-phrases phrases)
+      sections
+      (let [sections (reduce (fn [sections [entry start end]]
+                               (let [section             (or (td-phrase-section entry) "unknown")
+                                     [last-section last-start] (peek sections)]
+                                 (if (= section last-section)
+                                   (conj (pop sections) [section last-start end])
+                                   (conj sections [section start end]))))
+                             [] phrases)]
+        (swap! globals assoc-in [:td-section-index player] [phrases sections])
+        sections))))
+
+(defn td-trigger
+  "Sends a trigger: a count under the address that goes up by one each
+  time, so that a CHOP Execute DAT sees every one, even two in a row."
+  [address]
+  (let [counts (:td-trigger-counts (swap! globals update-in [:td-trigger-counts address] (fnil inc 0)))]
+    (td-send address (int (get counts address)))))
+
+(defn td-send-master-place
+  "Sends where the master deck is in its track: its beat, phrase and section,
+  the section coming next and how many beats away it is. `track` identifies
+  the loaded track. When playing carries the deck onto the first beat of a
+  section or phrase, sends its triggers. Moves by seeking, loading or a
+  change of master send the new place but no triggers."
+  [player track beat structure]
+  (let [phrases  (when structure (td-phrase-index player structure))
+        sections (when structure (td-section-index player structure))
+        here     (fn [index] (when (pos? beat) (first (keep-indexed (fn [i [_ start end]]
+                                                                    (when (and (<= start beat) (< beat end)) i))
+                                                                  index))))
+        p        (when phrases (here phrases))
+        s        (when sections (here sections))
+        [phrase phrase-start phrase-end]    (when p (nth phrases p))
+        [section section-start section-end] (when s (nth sections s))
+        [next-section]                      (when s (get sections (inc s)))
+        [before after] (swap-vals! globals update :td-follow
+                                   (fn [{:keys [fired] :as follow}]
+                                     (let [same?   (and (= player (:deck follow)) (= track (:track follow)))
+                                           ;; Forget triggers we have moved back before, so a loop fires them again.
+                                           ;; One beat back is the position estimate wobbling, not a move.
+                                           fired   (when same? (into {} (remove (fn [[_ start]] (< beat (dec start))) fired)))
+                                           played? (and same? (:beat follow) (< (:beat follow) beat (+ (:beat follow) 3)))
+                                           fire?   (fn [kind start] (and played? start (< (:beat follow) start)
+                                                                         (<= start beat) (not= start (get fired kind))))]
+                                       {:deck  player :track track :beat beat
+                                        :fired (cond-> fired
+                                                 (fire? :section section-start) (assoc :section section-start)
+                                                 (fire? :phrase phrase-start)   (assoc :phrase phrase-start))})))
+        fired?   (fn [kind] (and (get-in after [:td-follow :fired kind])
+                                 (not= (get-in after [:td-follow :fired kind]) (get-in before [:td-follow :fired kind]))))]
+    (td-send-changed "/blt/master/beat" (int beat))
+    (td-send-changed "/blt/master/phrase" (if phrase (some-> (util/phrase-type-keyword phrase) name) ""))
+    (td-send-changed "/blt/master/phraseprogress"
+                     (float (if p (/ (- beat phrase-start) (max 1 (- phrase-end phrase-start))) 0)))
+    (td-send-changed "/blt/master/mood" (if structure (util/track-mood-name structure) ""))
+    (td-send-changed "/blt/master/section" (or section ""))
+    (td-send-changed "/blt/master/sectioncode" (int (inc (.indexOf ^java.util.List td-sections (or section "")))))
+    (td-send-changed "/blt/master/sectionprogress"
+                     (float (if s (/ (- beat section-start) (max 1 (- section-end section-start))) 0)))
+    (td-send-changed "/blt/master/nextsection" (or next-section ""))
+    (td-send-changed "/blt/master/beatstonext" (int (if next-section (- section-end beat) 0)))
+    (doseq [section-name td-sections]
+      (td-send-changed (str "/blt/master/in/" section-name) (td-flag (= section-name section))))
+    (when (fired? :phrase)
+      (td-trigger "/blt/master/trigger/phrase"))
+    (when (fired? :section)
+      (td-send "/blt/master/sectionstart" section)
+      (td-trigger (str "/blt/master/trigger/" section)))))
+
+(defn td-master-deck
+  "Returns the player number of the tempo master, or nil when there is no
+  master or the master is not a player (rekordbox, or a mixer)."
   []
   (let [^DeviceUpdate master (.getTempoMaster virtual-cdj)]
-    (td-send-changed "/blt/master/deck" (int (if master (.getDeviceNumber master) 0)))
-    (td-send-changed "/blt/master/bpm" (float (.getMasterTempo virtual-cdj)))))
+    (when (instance? CdjStatus master)
+      (.getDeviceNumber master))))
+
+(defn td-beat-now
+  "Works out which beat a player is on from its position in the track, which
+  is more up to date than the beat number in its status updates. Falls back
+  to that beat number when the position or beat grid is unknown."
+  [player ^CdjStatus status]
+  (or (when (.isRunning time-finder)
+        (when-let [^org.deepsymmetry.beatlink.data.TrackPositionUpdate position
+                   (.getLatestPositionFor time-finder (int player))]
+          (when-let [grid (.beatGrid position)]
+            (let [millis (.getTimeFor time-finder (int player))]
+              (when-not (neg? millis)
+                (max 0 (.findBeatAtTime grid millis)))))))
+      (max 0 (.getBeatNumber status))))
+
+(defn td-follow-master
+  "Sends the state of the master deck under /blt/master. `beat` is the beat
+  it is on, or nil to work it out."
+  ([player]
+   (td-follow-master player nil))
+  ([player beat]
+   (let [^CdjStatus status (when player (.getLatestStatusFor virtual-cdj (int player)))]
+     (if (instance? CdjStatus status)
+       (let [^TrackMetadata metadata (when (.isRunning metadata-finder)
+                                       (.getLatestMetadataFor metadata-finder (int player)))]
+         (td-send-changed "/blt/master/track"
+                          (or (when metadata (.getTitle metadata)) "")
+                          (or (when-let [^org.deepsymmetry.beatlink.data.SearchableItem artist
+                                         (when metadata (.getArtist metadata))]
+                                (.label artist))
+                              ""))
+         (td-send-changed "/blt/master/playing" (td-flag (.isPlaying status)))
+         (td-send-master-place player
+                               [(.getTrackSourcePlayer status) (str (.getTrackSourceSlot status)) (.getRekordboxId status)]
+                               (or beat (td-beat-now player status))
+                               (td-song-structure player)))
+       (do
+         (td-send-changed "/blt/master/track" "" "")
+         (td-send-changed "/blt/master/playing" (int 0))
+         (td-send-master-place 0 nil 0 nil))))))
+
+(defn td-send-master
+  "Sends which player is tempo master, the master tempo, and what the master
+  deck is doing."
+  []
+  (let [player (td-master-deck)]
+    (td-send-changed "/blt/master/deck" (int (or player 0)))
+    (td-send-changed "/blt/master/bpm" (float (.getMasterTempo virtual-cdj)))
+    (td-follow-master player)))
 
 (defn td-tick
   "Sends everything that has changed since the last tick."
@@ -156,17 +317,19 @@
 (defn td-stop
   "Stops sending to TouchDesigner and removes everything td-start set up."
   []
-  (let [{:keys [td-running td-beat-listener td-tag-listener td-client]} @globals]
+  (let [{:keys [td-running td-beat-listener td-tag-listener td-position-listeners td-client]} @globals]
     (when td-running (reset! td-running false))
     (when td-beat-listener
       (.removeBeatListener (org.deepsymmetry.beatlink.BeatFinder/getInstance) td-beat-listener))
     (when td-tag-listener
       (.removeAnalysisTagListener (org.deepsymmetry.beatlink.data.AnalysisTagFinder/getInstance)
                                   td-tag-listener ".EXT" "PSSI"))
+    (doseq [listener td-position-listeners]
+      (.removeTrackPositionListener time-finder listener))
     (when td-client (osc/osc-close td-client))
     (swap! globals dissoc :td-running :td-beat-listener :td-tag-listener :td-client :td-last
            :td-send-failed :td-tick-failed :td-beat-counts :td-master-beat-count :td-status-beats
-           :td-phrase-index)))
+           :td-phrase-index :td-section-index :td-follow :td-trigger-counts :td-position-listeners)))
 
 (defn td-start
   "Starts sending to an OSC receiver at host and port, checking for changes
@@ -184,9 +347,22 @@
         ;; for, so we register interest even though we read it when polling.
         tag-listener  (reify org.deepsymmetry.beatlink.data.AnalysisTagListener
                         (analysisChanged [_ _update]))
+        ;; Beats with the master deck's place in its track, so section and
+        ;; phrase triggers go out on the beat rather than at the next check.
+        ;; Each listener follows one player, so there is one per player number.
+        position-listeners
+        (vec (for [player (range 1 7)]
+               (reify org.deepsymmetry.beatlink.data.TrackPositionBeatListener
+                 (movementChanged [_ _update])
+                 (newBeat [_ _beat update]
+                   (when (and (.isRunning virtual-cdj) (= player (td-master-deck)))
+                     (td-follow-master player (.beatNumber ^org.deepsymmetry.beatlink.data.TrackPositionUpdate update)))))))
         resend-ticks  (* 2 rate)]  ; Send everything again every two seconds.
     (swap! globals assoc :td-client (osc/osc-client host port) :td-last {} :td-running running
-           :td-beat-listener beat-listener :td-tag-listener tag-listener)
+           :td-beat-listener beat-listener :td-tag-listener tag-listener
+           :td-position-listeners position-listeners)
+    (doseq [[player listener] (map vector (range 1 7) position-listeners)]
+      (.addTrackPositionListener time-finder (int player) listener))
     (.addBeatListener (org.deepsymmetry.beatlink.BeatFinder/getInstance) beat-listener)
     (.addAnalysisTagListener (org.deepsymmetry.beatlink.data.AnalysisTagFinder/getInstance)
                              tag-listener ".EXT" "PSSI")

@@ -154,7 +154,77 @@
     (check "a beat past the last phrase sends an empty phrase"
            (= {"/blt/deck/4/phrase" [""] "/blt/deck/4/phraseprogress" [(float 0)]} (take!))))
 
+  (let [send-deck (sym 'td-send-deck)]
+    (send-deck (util/simulate-player-status {:device-number 1 :bpm 65535 :f (unchecked-byte 0x84)}))
+    (check "a deck with no track sends 0 BPM, not the 655.35 placeholder"
+           (= [(float 0.0)] (get (take!) "/blt/deck/1/bpm"))))
+
+  ;; High mood: intro 1-16, up 17-32, chorus 33-48 and 49-64, down 65-80, chorus 81-96.
+  (let [structure (song-structure 3 1 [[1 1 1] [17 2 1] [33 5 1] [49 5 1] [65 3 0] [81 5 1]] 97)
+        place     (sym 'td-send-master-place)
+        track     [1 "SD_SLOT" 1358]
+        at        (fn [beat] (place 3 track beat structure) (take!))
+        triggers  (fn [messages] (into {} (filter #(re-find #"/trigger/|/sectionstart" (key %)) messages)))]
+    (let [messages (at 30)]
+      (check "the master's section, the next section and beats to it are sent"
+             (= {"/blt/master/section"      ["buildup"]
+                 "/blt/master/sectioncode"  [3]
+                 "/blt/master/nextsection"  ["drop"]
+                 "/blt/master/beatstonext"  [3]
+                 "/blt/master/in/buildup"   [1]
+                 "/blt/master/in/drop"      [0]
+                 "/blt/master/phrase"       ["high-up-1"]
+                 "/blt/master/mood"         ["High"]}
+                (select-keys messages ["/blt/master/section" "/blt/master/sectioncode" "/blt/master/nextsection"
+                                       "/blt/master/beatstonext" "/blt/master/in/buildup" "/blt/master/in/drop"
+                                       "/blt/master/phrase" "/blt/master/mood"])))
+      (check "arriving in a section by loading or seeking fires no trigger" (empty? (triggers messages))))
+    (at 31)
+    (check "playing within a section fires no trigger" (empty? (triggers (at 32))))
+    (let [messages (at 33)]
+      (check "playing onto the first beat of a drop fires the drop and phrase triggers"
+             (= {"/blt/master/sectionstart" ["drop"] "/blt/master/trigger/drop" [1] "/blt/master/trigger/phrase" [1]}
+                (triggers messages)))
+      (check "the drop's flags and progress change with it"
+             (= {"/blt/master/in/buildup" [0] "/blt/master/in/drop" [1] "/blt/master/sectionprogress" [(float 0)]}
+                (select-keys messages ["/blt/master/in/buildup" "/blt/master/in/drop" "/blt/master/sectionprogress"]))))
+    (at 33)
+    (at 32)
+    (check "the position wobbling a beat back and forward does not fire again" (empty? (triggers (at 33))))
+    (at 47) (at 48)
+    (let [messages (at 49)]
+      (check "a new phrase inside the same section fires only the phrase trigger"
+             (= {"/blt/master/trigger/phrase" [2]} (triggers messages)))
+      (check "the drop counts as one section across its two chorus phrases"
+             (= {"/blt/master/sectionprogress" [(float 0.5)] "/blt/master/beatstonext" [16]}
+                (select-keys messages ["/blt/master/sectionprogress" "/blt/master/beatstonext"]))))
+    (at 64)
+    (check "playing into a breakdown fires its trigger"
+           (= {"/blt/master/sectionstart" ["breakdown"] "/blt/master/trigger/breakdown" [1] "/blt/master/trigger/phrase" [3]}
+              (triggers (at 65))))
+    (at 80)
+    (check "playing out of the breakdown fires the second drop" (= [2] (get (triggers (at 81)) "/blt/master/trigger/drop")))
+    (at 77) (at 78) (at 79) (at 80)
+    (check "looping back over a drop fires it again" (= [3] (get (triggers (at 81)) "/blt/master/trigger/drop")))
+    (place 2 [1 "SD_SLOT" 99] 80 structure)
+    (take!)
+    (let [messages (at 81)]
+      (check "when the master changes, the new master's place is sent but no trigger"
+             (and (= ["drop"] (get messages "/blt/master/section")) (empty? (triggers messages))))
+      (check "the last section has no next section"
+             (= {"/blt/master/nextsection" [""] "/blt/master/beatstonext" [0]}
+                (select-keys messages ["/blt/master/nextsection" "/blt/master/beatstonext"])))))
+
+  (let [structure (song-structure 2 2 [[1 1 1] [17 2 1] [33 8 1] [49 9 1]] 65)  ; Mid mood: intro, verse, bridge, chorus.
+        place     (sym 'td-send-master-place)]
+    (place 2 [1 "SD_SLOT" 7] 40 structure)
+    (check "a Mid mood bridge counts as a breakdown and its chorus as a drop"
+           (= {"/blt/master/section" ["breakdown"] "/blt/master/nextsection" ["drop"]}
+              (select-keys (take!) ["/blt/master/section" "/blt/master/nextsection"]))))
+
   ((sym 'td-stop))
+  (check "stopping removes the position listeners and the master's state"
+         (every? nil? ((juxt :td-position-listeners :td-follow :td-section-index) @globals)))
   (osc/osc-close server)
   (println (if (zero? @failures) "All TouchDesigner OSC checks passed" (str @failures " check(s) failed")))
   (shutdown-agents)
