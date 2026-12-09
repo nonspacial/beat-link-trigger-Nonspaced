@@ -157,7 +157,7 @@ Once you have successfully taken Beat Link Trigger online, you can see what Play
 Whenever it is checked, the Player Number being used by Beat Link is shown there.
 
 Most of the time you will want to be using the self-assigned device number Player 7, as shown here, because that is compatible with big shows where there are four real players in use (or even six, if they are all CDJ-3000s).
-However, if you want to do things like letting an Ableton Link session become the Tempo Master and xref:Link.adoc#full-sync[control the speed] and beat sync of the players, or display metadata for CD and other non-rekordbox tracks, you will need to use a real player number in the range 1–4, which may require you to turn off one of the other players.
+However, if you want to do things like letting an Ableton Link session become the Tempo Master and xref:Link.adoc#full-sync[control the speed] and beat sync of the players, or display metadata for CD and other non-rekordbox tracks, you will need to use a real player number in the range 1–4, which may require you to turn off one of the other players. On a network where every player is a CDJ-3000, CDJ-3000X or XDJ-AZ, player 5 or 6 works too, so with four of them nothing needs turning off.
 
 [#fixing-network-problems]
 == Fixing Network Problems

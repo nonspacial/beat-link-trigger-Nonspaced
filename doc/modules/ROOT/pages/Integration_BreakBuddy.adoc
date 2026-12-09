@@ -28,7 +28,7 @@ It has all the necessary shared functions built in, and some example tracks show
 
 * Make sure your CDJs are configured to Auto Cue to the first memory cue (in menu:Preferences[My Settings] within rekordbox).
 
-* If you are going to be adjusting the tempo of tracks, be sure that the CDJs also have Master Tempo turned on, so the track pitches are unaffected by the tempo changes, and configure BLT to use a standard player number by checking menu:Network[Use Real Player Number] (you will have to turn off one of your CDJs first, if you have four).
+* If you are going to be adjusting the tempo of tracks, be sure that the CDJs also have Master Tempo turned on, so the track pitches are unaffected by the tempo changes, and configure BLT to use a standard player number by checking menu:Network[Use Real Player Number] (you will have to turn off one of your CDJs first if you have four, unless they are all CDJ-3000 generation players, which let Beat Link Trigger use player 5 or 6).
 +
 image:RealPlayerNumber.png[Using a Real Player Number,360,200]
 
