@@ -138,6 +138,57 @@ For it, beats are taken from the beat number in its status updates, which arrive
 The phrase, mood and bank messages need tracks that rekordbox has run phrase analysis on.
 `phraseprogress` is handy for building things up through a phrase and dropping them at the next one.
 
+== The BLT Component
+
+Instead of wiring OSC In operators yourself, you can drop the xref:attachment$BLT.tox[BLT component] into a TouchDesigner project.
+It listens on port `10000` and gives you everything above, already split up and with the triggers ready to use.
+
+Its parameters, on the BLT page:
+
+[cols="1,3"]
+|===
+|Parameter |What it does
+
+|OSC Port |The port the show sends to (`10000` unless you changed the Global Setup Expression).
+|Active |Turns listening on and off.
+|Trigger Decay (s) |How long each trigger envelope takes to fall from 1 to 0.
+|Callbacks DAT |A DAT with your own `onSectionStart`, `onPhraseStart` and `onMasterChange` functions. Empty: the `callbacks` DAT inside the component.
+|===
+
+Its outputs:
+
+[cols="1,1,3"]
+|===
+|Output |Type |What it holds
+
+|`master` |CHOP |The master deck's numbers, named as above without `blt/master/`: `bpm`, `deck`, `beat`, `barbeat`, `sectioncode`, `sectionprogress`, `beatstonext`, `in/drop` and the other `in/` flags, and so on.
+|`triggers` |CHOP |One channel each for `intro`, `verse`, `buildup`, `drop`, `breakdown`, `outro`, `phrase`, `beat` and `bar`: `1` the moment it happens, falling to `0` over Trigger Decay seconds. `beat` follows the master's beats and `bar` its downbeats.
+|`decks` |CHOP |Every deck's numbers, named `deck1/bpm`, `deck1/onair` and so on.
+|`info` |DAT |The text: `track`, `artist`, `section`, `nextsection`, `phrase`, `mood`, `masterdeck`, and the last section trigger and the deck it came from (`lastsection`, `lastdeck`).
+|===
+
+The trigger envelopes are worked out from the time each trigger arrived, every frame, so none is lost even when nothing is looking at the CHOP at that moment.
+Wire `triggers` straight into a Level or Transform for a flash or a hit, or watch `master` with a CHOP Execute DAT.
+
+For Python, set Callbacks DAT to a DAT of your own with these functions; keeping it outside the component means a newer `BLT.tox` won't overwrite it:
+
+[source,python]
+----
+def onSectionStart(section, deck):
+	# section: 'intro', 'verse', 'buildup', 'drop', 'breakdown' or 'outro'
+	# deck: the player it started on (the master or an on-air deck)
+	if section == 'drop':
+		op('fx').par.Go.pulse()
+
+def onPhraseStart():
+	return
+
+def onMasterChange(deck):
+	return
+----
+
+The component is built from the scripts in `touchdesigner/src` in the source repository: run `build_blt_tox.py` inside TouchDesigner to make it again.
+
 == The Code
 
 All the work happens in the Shared Functions.
