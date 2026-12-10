@@ -50,6 +50,9 @@ Flags are sent as `1` or `0`.
 |`/blt/deck/_n_/loopin`, `loopout` |float |The loop's in and out points in seconds, `-1` with no loop. CDJ-3000X only.
 |`/blt/deck/_n_/hotcuehit` |string |Sent when the deck jumps to one of its hot cues: the hot cue's letter. CDJ-3000X only.
 |`/blt/deck/_n_/trigger/hotcue` |int |Sent with `hotcuehit`, for CHOPs. Goes up by one each time.
+|`/blt/deck/_n_/mastertempo` |int |`1` while master tempo (key lock) is on. CDJ-3000X only.
+|`/blt/deck/_n_/keyshift` |float |The KEY SHIFT setting in semitones: `1` one up, `-2` two down, `0` none. CDJ-3000X only.
+|`/blt/deck/_n_/jogtouch` |int |`1` while the top of the jog wheel is held in vinyl mode (stopping or scratching the track). CDJ-3000X only.
 |`/blt/master/deck` |int |Player number of the tempo master, `0` when there is none.
 |`/blt/master/bpm` |float |The master deck's tempo, with pitch applied. `0` when there is no master or it has no track.
 |`/blt/master/barbeat` |int |Sent on every beat from the tempo master: the beat within the bar.
@@ -154,7 +157,11 @@ Levels are `0` to `1`; knobs with a center detent (trim, EQ, color) read `0.5` a
 |`/blt/mixer/beatfx/level` |float |Beat FX level/depth knob.
 |`/blt/mixer/beatfx/select` |int |Which Beat FX is chosen (numbered as on the mixer's selector).
 |`/blt/mixer/beatfx/assign` |int |Which channel Beat FX is assigned to.
+|`/blt/mixer/ch__n__/level` |float |The channel's level meter: its peak level, `0` silent to `1` at clip. Sent about 34 times a second.
+|`/blt/mixer/masterlevel/l`, `masterlevel/r` |float |The master level meters, left and right, the same way.
 |===
+
+The channel meters read the signal before the channel fader, like the meters on the mixer. They are linear peak levels, not decibels, and come from a separate packet that the bridge asks the mixer for.
 
 The mixer decides whether to talk to a bridge when it first sees one, so if the mixer values don't arrive, take Beat Link Trigger offline for ten seconds and go back online.
 The packet layout and the bridge announcement come from https://github.com/fiverecords/SuperTimecodeConverter[SuperTimecodeConverter], which worked them out from captures of the real bridge.
@@ -210,7 +217,7 @@ Its outputs:
 |`master` |CHOP |The master deck's numbers, named as above without `blt/master/`: `bpm`, `deck`, `beat`, `barbeat`, `sectioncode`, `sectionprogress`, `beatstonext`, `in/drop` and the other `in/` flags, and so on.
 |`triggers` |CHOP |One channel each for `intro`, `verse`, `buildup`, `drop`, `breakdown`, `outro`, `phrase`, `beat`, `bar` and `hotcue`: `1` the moment it happens, falling to `0` over Trigger Decay seconds. `beat` follows the master's beats and `bar` its downbeats; `hotcue` fires on a hot cue hit on any deck.
 |`decks` |CHOP |Every deck's numbers, named `deck1/bpm`, `deck1/onair`, `deck1/hotcue/A` and so on.
-|`mixer` |CHOP |The DJM's controls (see <<mixer>>), named `ch1/fader`, `ch1/eqlow`, `crossfader`, `beatfx/on` and so on.
+|`mixer` |CHOP |The DJM's controls and level meters (see <<mixer>>), named `ch1/fader`, `ch1/eqlow`, `ch1/level`, `crossfader`, `masterlevel/l`, `beatfx/on` and so on.
 |`info` |DAT |The text: `track`, `artist`, `section`, `nextsection`, `phrase`, `mood`, `masterdeck`, the last section trigger and the deck it came from (`lastsection`, `lastdeck`), and the last hot cue hit and its deck (`lasthotcue`, `lasthotcuedeck`).
 |===
 

@@ -83,10 +83,14 @@
          (do (setup nil {:show show}) (some? (:td-client @globals))))
   (check "Global Setup asks the mixer for its controls by announcing as the PRO DJ LINK Bridge"
          (and (some? (:td-mixer-listener @globals))
+              (contains? (.getMixerLevelsListeners (org.deepsymmetry.beatlink.VirtualCdj/getInstance))
+                         (:td-levels-listener @globals))
               (.isRequestingMixerState (org.deepsymmetry.beatlink.VirtualCdj/getInstance))))
   (check "Global Shutdown closes it, removes the listeners and stops announcing as the bridge"
          (do (shutdown nil {:show show})
-             (and (every? nil? ((juxt :td-client :td-beat-listener :td-tag-listener :td-mixer-listener) @globals))
+             (and (every? nil? ((juxt :td-client :td-beat-listener :td-tag-listener :td-mixer-listener
+                                      :td-levels-listener) @globals))
+                  (empty? (.getMixerLevelsListeners (org.deepsymmetry.beatlink.VirtualCdj/getInstance)))
                   (not (.isRequestingMixerState (org.deepsymmetry.beatlink.VirtualCdj/getInstance))))))
 
   ((sym 'td-start) "127.0.0.1" port 30)
@@ -281,6 +285,9 @@
         _         (slot 0x1f0 [0xff 0x00 0x17] 1000 0)              ; Hot cue A
         _         (slot 0x270 [0x33 0xff 0x00] 102788406 0)         ; Hot cue C
         _         (slot 0x1b0 [0xff 0x8c 0x00] 7870468 9837677)     ; Active loop
+        _         (aset-byte bytes 0x158 1)                         ; Master tempo on
+        _         (org.deepsymmetry.beatlink.Util/numberToBytes -200 bytes 0x168 4)  ; Key shift -200 cents
+        _         (aset-byte bytes 0x113 (unchecked-byte 0x15))     ; Jog wheel held (bit 0x10)
         status    (org.deepsymmetry.beatlink.CdjStatus.
                    (java.net.DatagramPacket. bytes 1152 (java.net.InetAddress/getLoopbackAddress) 50002))]
     (send-cues status 1 "/blt/deck/1")
@@ -292,7 +299,10 @@
                                        "/blt/deck/1/hotcue/H"])))
       (check "an active loop is sent with its in and out points"
              (= {"/blt/deck/1/loop" [1] "/blt/deck/1/loopin" [(float 7.870468)] "/blt/deck/1/loopout" [(float 9.837677)]}
-                (select-keys messages ["/blt/deck/1/loop" "/blt/deck/1/loopin" "/blt/deck/1/loopout"]))))
+                (select-keys messages ["/blt/deck/1/loop" "/blt/deck/1/loopin" "/blt/deck/1/loopout"])))
+      (check "master tempo, key shift in semitones and jog touch are sent"
+             (= {"/blt/deck/1/mastertempo" [1] "/blt/deck/1/keyshift" [(float -2)] "/blt/deck/1/jogtouch" [1]}
+                (select-keys messages ["/blt/deck/1/mastertempo" "/blt/deck/1/keyshift" "/blt/deck/1/jogtouch"]))))
     (let [cues (.getHotCues status)
           at   (fn [millis now] (some-> ^org.deepsymmetry.beatlink.CdjStatus$CueSlot
                                         (cue-jump 9 [1 2] millis 1.0 cues now) .letter str))]
@@ -338,6 +348,31 @@
              (and (contains? messages "/blt/mixer/ch4/fader") (not (contains? messages "/blt/mixer/ch5/fader")))))
     (send-mixer state)
     (check "an unchanged mixer sends nothing" (empty? (take!))))
+
+  (let [send-levels (sym 'td-send-levels)
+        bytes       (byte-array 524)
+        put16       (fn [offset value] (aset-byte bytes offset (unchecked-byte (bit-shift-right value 8)))
+                      (aset-byte bytes (inc offset) (unchecked-byte value)))
+        _           (doseq [[i b] (map-indexed vector (.getBytes "DJM-A9"))] (aset-byte bytes (+ 0x0b i) b))
+        ;; Channel 1 peaks at full scale in its third segment, channel 3 at a quarter; master L/R at a half.
+        _           (doseq [[offset value] {0x030 32767 0x02c 1000 0x0a4 8192 0x11c 16384 0x158 16384}]
+                      (put16 offset value))
+        packet      (java.net.DatagramPacket. bytes 524 (java.net.InetAddress/getLoopbackAddress) 50001)
+        levels      (org.deepsymmetry.beatlink.MixerLevels. packet)]
+    (send-levels levels)
+    (let [messages (take!)]
+      (check "the level meters are sent as each channel's and the master's peak, 0 to 1"
+             (= {"/blt/mixer/ch1/level"      [(float 1.0)]
+                 "/blt/mixer/ch2/level"      [(float 0)]
+                 "/blt/mixer/ch3/level"      [(float 0.25)]
+                 "/blt/mixer/masterlevel/l"  [(float 0.5)]
+                 "/blt/mixer/masterlevel/r"  [(float 0.5)]}
+                (select-keys messages ["/blt/mixer/ch1/level" "/blt/mixer/ch2/level" "/blt/mixer/ch3/level"
+                                       "/blt/mixer/masterlevel/l" "/blt/mixer/masterlevel/r"])))
+      (check "a four-channel mixer sends four channel meters"
+             (and (contains? messages "/blt/mixer/ch4/level") (not (contains? messages "/blt/mixer/ch5/level")))))
+    (send-levels levels)
+    (check "unchanged levels send nothing" (empty? (take!))))
 
   (let [packet-beat (sym 'td-packet-beat)
         grid        (org.deepsymmetry.beatlink.data.BeatGrid.

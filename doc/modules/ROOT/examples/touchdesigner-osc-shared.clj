@@ -157,7 +157,8 @@
   "Sends a CDJ-3000X's hot cues and loop, which only its extended status
   carries (needs Beat Link Trigger's nonspaced build): each hot cue's
   position in seconds (-1 when not set), whether a loop is playing and its
-  in and out points, and a trigger when the player jumps to a hot cue."
+  in and out points, master tempo, key shift in semitones, whether the jog
+  wheel is held, and a trigger when the player jumps to a hot cue."
   [^CdjStatus status player prefix]
   (when (.hasCueSlots status)
     (let [hot-cues  (.getHotCues status)
@@ -170,6 +171,9 @@
       (td-send-changed (str prefix "/loop") (td-flag loop))
       (td-send-changed (str prefix "/loopin") (if loop (td-cue-start loop) (float -1)))
       (td-send-changed (str prefix "/loopout") (if loop (td-cue-end loop) (float -1)))
+      (td-send-changed (str prefix "/mastertempo") (td-flag (.isMasterTempo status)))
+      (td-send-changed (str prefix "/keyshift") (float (/ (.getKeyShift status) 100.0)))
+      (td-send-changed (str prefix "/jogtouch") (td-flag (.isJogTouched status)))
       (when (.isRunning time-finder)
         (let [pitch (if (.isPlaying status) (Util/pitchToMultiplier (.getPitch status)) 0.0)
               ^org.deepsymmetry.beatlink.CdjStatus$CueSlot hit
@@ -508,11 +512,28 @@
   (td-send-changed "/blt/mixer/beatfx/select" (int (.getBeatFxSelect state)))
   (td-send-changed "/blt/mixer/beatfx/assign" (int (.getBeatFxAssign state))))
 
+(defn td-meter-level
+  "A level meter reading, 0 to MixerLevels/MAX_LEVEL (clip), as 0 to 1,
+  rounded so that silence and steady levels do not resend."
+  [value]
+  (float (/ (Math/round (* 1000.0 (/ value (double org.deepsymmetry.beatlink.MixerLevels/MAX_LEVEL)))) 1000.0)))
+
+(defn td-send-levels
+  "Sends a DJM's level meters under /blt/mixer: each channel's peak level
+  as chN/level, and the master's as masterlevel/l and masterlevel/r, from
+  0 (silence) to 1 (clip). The mixer sends these about 34 times a second
+  to the PRO DJ LINK Bridge once it asks for them."
+  [^org.deepsymmetry.beatlink.MixerLevels levels]
+  (doseq [ch (range 1 (inc (.getChannelCount levels)))]
+    (td-send-changed (str "/blt/mixer/ch" ch "/level") (td-meter-level (.getChannelLevel levels (int ch)))))
+  (td-send-changed "/blt/mixer/masterlevel/l" (td-meter-level (.getMasterLevel levels false)))
+  (td-send-changed "/blt/mixer/masterlevel/r" (td-meter-level (.getMasterLevel levels true))))
+
 (defn td-stop
   "Stops sending to TouchDesigner and removes everything td-start set up."
   []
   (let [{:keys [td-running td-beat-listener td-tag-listener td-position-listeners td-client
-                td-mixer-listener td-mixer-requested]} @globals]
+                td-mixer-listener td-mixer-requested td-levels-listener]} @globals]
     (when td-running (reset! td-running false))
     (when td-beat-listener
       (.removeBeatListener (org.deepsymmetry.beatlink.BeatFinder/getInstance) td-beat-listener))
@@ -524,11 +545,14 @@
     (when td-mixer-listener
       (.removeMixerStateListener virtual-cdj td-mixer-listener)
       (.setRequestingMixerState virtual-cdj (boolean td-mixer-requested)))
+    (when td-levels-listener
+      (.removeMixerLevelsListener virtual-cdj td-levels-listener))
     (when td-client (osc/osc-close td-client))
     (swap! globals dissoc :td-running :td-beat-listener :td-tag-listener :td-client :td-last
            :td-send-failed :td-tick-failed :td-beat-counts :td-master-beat-count :td-status-beats
            :td-phrase-index :td-section-index :td-places :td-last-section :td-trigger-counts
-           :td-position-listeners :td-mixer-listener :td-mixer-requested :td-mixer-failed :td-jumps)))
+           :td-position-listeners :td-mixer-listener :td-mixer-requested :td-mixer-failed :td-jumps
+           :td-levels-listener)))
 
 (defn td-start
   "Starts sending to an OSC receiver at host and port, checking for changes
@@ -574,6 +598,19 @@
              :td-mixer-requested (.isRequestingMixerState virtual-cdj))
       (.setRequestingMixerState virtual-cdj true)
       (.addMixerStateListener virtual-cdj mixer-listener))
+    ;; Its level meters, which the bridge identity also asks for. They arrive
+    ;; on the beat port about 34 times a second; failures are logged with the
+    ;; mixer state's, once.
+    (let [levels-listener (reify org.deepsymmetry.beatlink.MixerLevelsListener
+                            (mixerLevelsReceived [_ levels]
+                              (try
+                                (td-send-levels levels)
+                                (catch Throwable t
+                                  (when-not (:td-mixer-failed @globals)
+                                    (swap! globals assoc :td-mixer-failed true)
+                                    (timbre/error t "Problem sending mixer levels to TouchDesigner"))))))]
+      (swap! globals assoc :td-levels-listener levels-listener)
+      (.addMixerLevelsListener virtual-cdj levels-listener))
     (doseq [[player listener] (map vector (range 1 7) position-listeners)]
       (.addTrackPositionListener time-finder (int player) listener))
     (.addBeatListener (org.deepsymmetry.beatlink.BeatFinder/getInstance) beat-listener)
