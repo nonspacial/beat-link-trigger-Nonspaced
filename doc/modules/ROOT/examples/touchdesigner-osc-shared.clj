@@ -30,6 +30,13 @@
   [value]
   (int (if value 1 0)))
 
+(defn td-trigger
+  "Sends a trigger: a count under the address that goes up by one each
+  time, so that a CHOP Execute DAT sees every one, even two in a row."
+  [address]
+  (let [counts (:td-trigger-counts (swap! globals update-in [:td-trigger-counts address] (fnil inc 0)))]
+    (td-send address (int (get counts address)))))
+
 (defn td-beat
   "Sends the messages for one beat played on a player: the beat within the
   bar, and a count that goes up on every beat (so that TouchDesigner sees a
@@ -114,6 +121,64 @@
   [^CdjStatus status]
   (if (= 65535 (.getBpm status)) 0 (.getEffectiveTempo status)))
 
+(defn td-seconds
+  "Microseconds as seconds, for OSC."
+  [micros]
+  (float (/ micros 1000000.0)))
+
+(defn td-cue-start
+  "Where a CDJ-3000X cue slot starts, in seconds."
+  [^org.deepsymmetry.beatlink.CdjStatus$CueSlot cue]
+  (td-seconds (.startMicros cue)))
+
+(defn td-cue-end
+  "Where a CDJ-3000X loop slot ends, in seconds."
+  [^org.deepsymmetry.beatlink.CdjStatus$CueSlot cue]
+  (td-seconds (.endMicros cue)))
+
+(defn td-cue-jump
+  "Works out whether a player just jumped (hot cue, memory cue, needle
+  search), from where it is now (`millis` into the track) and where it was
+  at the last check: a jump is a move of more than a quarter of a second
+  from where playing at its pitch would have taken it. Returns the hot cue
+  it landed on, if any (a start within 200 ms before the new position).
+  `hot-cues` are the player's CdjStatus$CueSlot hot cues."
+  [player track millis pitch hot-cues now]
+  (let [{:keys [last-track last-millis last-time]} (get-in @globals [:td-jumps player])]
+    (swap! globals assoc-in [:td-jumps player] {:last-track track :last-millis millis :last-time now})
+    (when (and (= track last-track) last-millis (not (neg? millis)))
+      (let [expected (+ last-millis (* pitch (- now last-time)))]
+        (when (> (Math/abs (double (- millis expected))) 250)
+          (first (filter (fn [^org.deepsymmetry.beatlink.CdjStatus$CueSlot cue]
+                           (<= 0 (- millis (/ (.startMicros cue) 1000)) 200))
+                         hot-cues)))))))
+
+(defn td-send-cues
+  "Sends a CDJ-3000X's hot cues and loop, which only its extended status
+  carries (needs Beat Link Trigger's nonspaced build): each hot cue's
+  position in seconds (-1 when not set), whether a loop is playing and its
+  in and out points, and a trigger when the player jumps to a hot cue."
+  [^CdjStatus status player prefix]
+  (when (.hasCueSlots status)
+    (let [hot-cues  (.getHotCues status)
+          by-letter (into {} (map (fn [^org.deepsymmetry.beatlink.CdjStatus$CueSlot cue] [(.letter cue) cue]))
+                          hot-cues)
+          loop      (.getActiveLoop status)]
+      (doseq [letter "ABCDEFGH"]
+        (let [cue (get by-letter letter)]
+          (td-send-changed (str prefix "/hotcue/" letter) (if cue (td-cue-start cue) (float -1)))))
+      (td-send-changed (str prefix "/loop") (td-flag loop))
+      (td-send-changed (str prefix "/loopin") (if loop (td-cue-start loop) (float -1)))
+      (td-send-changed (str prefix "/loopout") (if loop (td-cue-end loop) (float -1)))
+      (when (.isRunning time-finder)
+        (let [pitch (if (.isPlaying status) (Util/pitchToMultiplier (.getPitch status)) 0.0)
+              ^org.deepsymmetry.beatlink.CdjStatus$CueSlot hit
+              (td-cue-jump player [(.getTrackSourcePlayer status) (.getRekordboxId status)]
+                           (.getTimeFor time-finder (int player)) pitch hot-cues (System/currentTimeMillis))]
+          (when hit
+            (td-send (str prefix "/hotcuehit") (str (.letter hit)))
+            (td-trigger (str prefix "/trigger/hotcue"))))))))
+
 (defn td-send-deck
   "Sends the state of one player, from its latest status update."
   [^CdjStatus status]
@@ -143,6 +208,7 @@
                            (.label artist))
                          ""))
     (td-send-phrase player beat (td-song-structure player))
+    (td-send-cues status player prefix)
 
     ;; The Opus Quad sends no beat packets, so its beats are spotted when the
     ;; beat number in its status changes. These arrive up to about 200 ms late.
@@ -206,13 +272,6 @@
   contains the beat, or nil if none does."
   [index beat]
   (first (keep-indexed (fn [i [_ start end]] (when (<= start beat (dec end)) i)) index)))
-
-(defn td-trigger
-  "Sends a trigger: a count under the address that goes up by one each
-  time, so that a CHOP Execute DAT sees every one, even two in a row."
-  [address]
-  (let [counts (:td-trigger-counts (swap! globals update-in [:td-trigger-counts address] (fnil inc 0)))]
-    (td-send address (int (get counts address)))))
 
 (def td-late-beats
   "How many beats after a section starts on a deck it can still fire, if
@@ -469,7 +528,7 @@
     (swap! globals dissoc :td-running :td-beat-listener :td-tag-listener :td-client :td-last
            :td-send-failed :td-tick-failed :td-beat-counts :td-master-beat-count :td-status-beats
            :td-phrase-index :td-section-index :td-places :td-last-section :td-trigger-counts
-           :td-position-listeners :td-mixer-listener :td-mixer-requested :td-mixer-failed)))
+           :td-position-listeners :td-mixer-listener :td-mixer-requested :td-mixer-failed :td-jumps)))
 
 (defn td-start
   "Starts sending to an OSC receiver at host and port, checking for changes

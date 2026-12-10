@@ -11,6 +11,11 @@ def onPhraseStart():
 	"""A new phrase started on the master deck."""
 	return
 
+def onHotCue(deck, letter):
+	"""A deck jumped to one of its hot cues ('A' to 'H'), by a hot cue
+	press or otherwise. CDJ-3000X only."""
+	return
+
 def onMasterChange(deck):
 	"""The tempo master moved to another player (0: no master)."""
 	return

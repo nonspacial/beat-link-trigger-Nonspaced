@@ -266,6 +266,48 @@
            (= {"/blt/master/section" ["breakdown"] "/blt/master/nextsection" ["drop"]}
               (select-keys (take!) ["/blt/master/section" "/blt/master/nextsection"]))))
 
+  ;; A CDJ-3000X status packet (1152 bytes) with hot cues A and C and a loop.
+  (let [send-cues (sym 'td-send-cues)
+        cue-jump  (sym 'td-cue-jump)
+        base      (.getPacketBytes ^org.deepsymmetry.beatlink.CdjStatus
+                                   (util/simulate-player-status {:device-number 1 :rekordbox 2 :f (unchecked-byte 0x84)}))
+        bytes     (java.util.Arrays/copyOf ^bytes base 1152)
+        slot      (fn [offset [r g b] start end]
+                    (aset-byte bytes offset 1)
+                    (doseq [[i v] (map-indexed vector [r g b])] (aset-byte bytes (+ offset 1 i) (unchecked-byte v)))
+                    (org.deepsymmetry.beatlink.Util/numberToBytes start bytes (+ offset 8) 4)
+                    (org.deepsymmetry.beatlink.Util/numberToBytes end bytes (+ offset 0x10) 4))
+        _         (org.deepsymmetry.beatlink.Util/numberToBytes 1116 bytes 0x22 2)
+        _         (slot 0x1f0 [0xff 0x00 0x17] 1000 0)              ; Hot cue A
+        _         (slot 0x270 [0x33 0xff 0x00] 102788406 0)         ; Hot cue C
+        _         (slot 0x1b0 [0xff 0x8c 0x00] 7870468 9837677)     ; Active loop
+        status    (org.deepsymmetry.beatlink.CdjStatus.
+                   (java.net.DatagramPacket. bytes 1152 (java.net.InetAddress/getLoopbackAddress) 50002))]
+    (send-cues status 1 "/blt/deck/1")
+    (let [messages (take!)]
+      (check "a CDJ-3000X's hot cues are sent as positions in seconds, -1 when not set"
+             (= {"/blt/deck/1/hotcue/A" [(float 0.001)] "/blt/deck/1/hotcue/B" [(float -1)]
+                 "/blt/deck/1/hotcue/C" [(float 102.788406)] "/blt/deck/1/hotcue/H" [(float -1)]}
+                (select-keys messages ["/blt/deck/1/hotcue/A" "/blt/deck/1/hotcue/B" "/blt/deck/1/hotcue/C"
+                                       "/blt/deck/1/hotcue/H"])))
+      (check "an active loop is sent with its in and out points"
+             (= {"/blt/deck/1/loop" [1] "/blt/deck/1/loopin" [(float 7.870468)] "/blt/deck/1/loopout" [(float 9.837677)]}
+                (select-keys messages ["/blt/deck/1/loop" "/blt/deck/1/loopin" "/blt/deck/1/loopout"]))))
+    (let [cues (.getHotCues status)
+          at   (fn [millis now] (some-> ^org.deepsymmetry.beatlink.CdjStatus$CueSlot
+                                        (cue-jump 9 [1 2] millis 1.0 cues now) .letter str))]
+      (at 50000 1000)
+      (check "playing on at its pitch is not a jump" (nil? (at 50100 1100)))
+      (check "jumping onto a hot cue names it" (= "C" (at 102850 1130)))
+      (check "jumping onto the same hot cue again names it again" (do (at 103850 2130) (= "C" (at 102800 2160))))
+      (check "a jump somewhere without a hot cue names none" (nil? (at 200000 2190)))
+      (check "a jump right after loading another track is not a hot cue hit"
+             (nil? (some-> (cue-jump 9 [1 3] 102800 1.0 cues 2220) .letter)))))
+
+  ;; Stop the poll loop: its two-second resend would make "unchanged sends nothing" flaky.
+  (reset! (:td-running @globals) false)
+  (Thread/sleep 100)
+
   (let [send-mixer (sym 'td-send-mixer)
         bytes      (byte-array 248)
         put        (fn [offset value] (aset-byte bytes offset (unchecked-byte value)))

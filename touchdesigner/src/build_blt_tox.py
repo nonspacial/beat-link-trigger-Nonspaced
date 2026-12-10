@@ -54,7 +54,8 @@ def build(where):
 	p = page.appendFloat('Decay', label='Trigger Decay (s)')[0]
 	p.default, p.val, p.normMin, p.normMax, p.clampMin, p.min = 1.0, 1.0, 0, 8, True, 0
 	p = page.appendDAT('Callbacks', label='Callbacks DAT')[0]
-	p.help = 'A DAT with onSectionStart(section, deck), onPhraseStart() and onMasterChange(deck). Empty: the callbacks DAT inside.'
+	p.help = ('A DAT with onSectionStart(section, deck), onPhraseStart(), onHotCue(deck, letter) and '
+	          'onMasterChange(deck). Empty: the callbacks DAT inside.')
 
 	# Numbers: one OSC In CHOP. Text and events: an OSC In DAT on the same port.
 	osc = place(c.create(oscinCHOP, 'oscin'), -600, 200)
@@ -118,7 +119,8 @@ def build(where):
 
 	info = place(c.create(tableDAT, 'info'), -100, -200)
 	info.clear()
-	for key in ['track', 'artist', 'section', 'nextsection', 'phrase', 'mood', 'masterdeck', 'lastsection', 'lastdeck']:
+	for key in ['track', 'artist', 'section', 'nextsection', 'phrase', 'mood', 'masterdeck', 'lastsection', 'lastdeck',
+	            'lasthotcue', 'lasthotcuedeck']:
 		info.appendRow([key, ''])
 
 	outs = [(master, 'master'), (triggers, 'triggers'), (decks, 'decks'), (mixer, 'mixer')]
