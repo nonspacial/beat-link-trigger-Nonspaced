@@ -39,6 +39,13 @@ def onReceiveOSC(dat, rowIndex, message, byteData, timeStamp, address, args, pee
 		_set('lastsection', section)
 		_set('lastdeck', deck)
 		_call('onSectionStart', section, deck)
+	elif address.startswith('/blt/deck/') and address.endswith('/hotcuehit'):
+		deck = int(address.split('/')[3])
+		letter = str(args[0]) if args else ''
+		_pulse('hotcue')
+		_set('lasthotcue', letter)
+		_set('lasthotcuedeck', deck)
+		_call('onHotCue', deck, letter)
 	elif address == '/blt/master/beatcount':
 		_pulse('beat')
 	elif address == '/blt/master/barbeat':

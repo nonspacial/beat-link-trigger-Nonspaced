@@ -45,6 +45,11 @@ Flags are sent as `1` or `0`.
 |`/blt/deck/_n_/bank` |string |Track bank from rekordbox Lighting mode, for example `Hot`.
 |`/blt/deck/_n_/barbeat` |int |Sent on every beat: the beat within the bar, `1` to `4`.
 |`/blt/deck/_n_/beatcount` |int |Sent on every beat: goes up by one each time.
+|`/blt/deck/_n_/hotcue/_A_` |float |Where hot cue A (to H) is, in seconds into the track, or `-1` when it isn't set. CDJ-3000X only (see <<hot-cues>>).
+|`/blt/deck/_n_/loop` |int |`1` while the deck is playing a loop. CDJ-3000X only.
+|`/blt/deck/_n_/loopin`, `loopout` |float |The loop's in and out points in seconds, `-1` with no loop. CDJ-3000X only.
+|`/blt/deck/_n_/hotcuehit` |string |Sent when the deck jumps to one of its hot cues: the hot cue's letter. CDJ-3000X only.
+|`/blt/deck/_n_/trigger/hotcue` |int |Sent with `hotcuehit`, for CHOPs. Goes up by one each time.
 |`/blt/master/deck` |int |Player number of the tempo master, `0` when there is none.
 |`/blt/master/bpm` |float |The master deck's tempo, with pitch applied. `0` when there is no master or it has no track.
 |`/blt/master/barbeat` |int |Sent on every beat from the tempo master: the beat within the bar.
@@ -109,7 +114,7 @@ That covers bringing the fader up on the incoming track's drop and moving master
 The same section starting twice within half a second fires once, so two synced decks dropping together make one drop.
 Phrase triggers fire for the master only.
 
-Loading a track, jumping with a hot cue or needle search, or jogging while paused moves a deck without firing anything.
+Loading a track, jumping with a hot cue or needle search, or jogging while paused moves a deck without firing a section trigger (a jump to a hot cue sends its own <<hot-cues,hot cue trigger>>).
 Looping back over the start of a section fires it again.
 
 Triggers go out as the deck's beat packet arrives, so they land on the beat.
@@ -168,6 +173,17 @@ For it, beats are taken from the beat number in its status updates, which arrive
 The phrase, mood and bank messages need tracks that rekordbox has run phrase analysis on.
 `phraseprogress` is handy for building things up through a phrase and dropping them at the next one.
 
+[[hot-cues]]
+=== Hot Cues and Loops
+
+The CDJ-3000X reports its hot cues and the loop it is playing in its own status updates, which older players don't.
+The show passes them on as `hotcue/A` to `hotcue/H`, `loop`, `loopin` and `loopout` for each deck (this needs Beat Link Trigger's `nonspaced` build).
+They follow the deck as you set, move and delete hot cues, with no rekordbox lookup.
+
+The player doesn't say when a hot cue is pressed, so the show works it out: when a deck's position jumps (more than a quarter of a second away from where playing would have taken it) and lands on one of its hot cues, it sends `hotcuehit` with the letter and `trigger/hotcue`.
+Anything that lands on a hot cue counts, so a needle search or memory cue that stops exactly on one fires too.
+Pressing a hot cue less than a quarter of a second after it played past it doesn't move the deck far enough to tell.
+
 == The BLT Component
 
 Instead of wiring OSC In operators yourself, you can drop the xref:attachment$BLT.tox[BLT component] into a TouchDesigner project.
@@ -182,7 +198,7 @@ Its parameters, on the BLT page:
 |OSC Port |The port the show sends to (`10000` unless you changed the Global Setup Expression).
 |Active |Turns listening on and off.
 |Trigger Decay (s) |How long each trigger envelope takes to fall from 1 to 0.
-|Callbacks DAT |A DAT with your own `onSectionStart`, `onPhraseStart` and `onMasterChange` functions. Empty: the `callbacks` DAT inside the component.
+|Callbacks DAT |A DAT with your own `onSectionStart`, `onPhraseStart`, `onHotCue` and `onMasterChange` functions. Empty: the `callbacks` DAT inside the component.
 |===
 
 Its outputs:
@@ -192,10 +208,10 @@ Its outputs:
 |Output |Type |What it holds
 
 |`master` |CHOP |The master deck's numbers, named as above without `blt/master/`: `bpm`, `deck`, `beat`, `barbeat`, `sectioncode`, `sectionprogress`, `beatstonext`, `in/drop` and the other `in/` flags, and so on.
-|`triggers` |CHOP |One channel each for `intro`, `verse`, `buildup`, `drop`, `breakdown`, `outro`, `phrase`, `beat` and `bar`: `1` the moment it happens, falling to `0` over Trigger Decay seconds. `beat` follows the master's beats and `bar` its downbeats.
-|`decks` |CHOP |Every deck's numbers, named `deck1/bpm`, `deck1/onair` and so on.
+|`triggers` |CHOP |One channel each for `intro`, `verse`, `buildup`, `drop`, `breakdown`, `outro`, `phrase`, `beat`, `bar` and `hotcue`: `1` the moment it happens, falling to `0` over Trigger Decay seconds. `beat` follows the master's beats and `bar` its downbeats; `hotcue` fires on a hot cue hit on any deck.
+|`decks` |CHOP |Every deck's numbers, named `deck1/bpm`, `deck1/onair`, `deck1/hotcue/A` and so on.
 |`mixer` |CHOP |The DJM's controls (see <<mixer>>), named `ch1/fader`, `ch1/eqlow`, `crossfader`, `beatfx/on` and so on.
-|`info` |DAT |The text: `track`, `artist`, `section`, `nextsection`, `phrase`, `mood`, `masterdeck`, and the last section trigger and the deck it came from (`lastsection`, `lastdeck`).
+|`info` |DAT |The text: `track`, `artist`, `section`, `nextsection`, `phrase`, `mood`, `masterdeck`, the last section trigger and the deck it came from (`lastsection`, `lastdeck`), and the last hot cue hit and its deck (`lasthotcue`, `lasthotcuedeck`).
 |===
 
 The trigger envelopes are worked out from the time each trigger arrived, every frame, so none is lost even when nothing is looking at the CHOP at that moment.
@@ -212,6 +228,10 @@ def onSectionStart(section, deck):
 		op('fx').par.Go.pulse()
 
 def onPhraseStart():
+	return
+
+def onHotCue(deck, letter):
+	# A deck jumped to hot cue letter ('A' to 'H'). CDJ-3000X only.
 	return
 
 def onMasterChange(deck):

@@ -1,7 +1,8 @@
 # Builds the test view in BLT_tests.toe: a 1280x720 picture of what the BLT
 # component receives. Text: BPM, master deck, section, next section and
 # beats to it, track, last trigger. Background flash: white on a drop, blue
-# on a breakdown, orange on a buildup, a faint pulse on each beat.
+# on a breakdown, orange on a buildup, magenta on a hot cue hit, a faint
+# pulse on each beat.
 # Run inside TouchDesigner after build_blt_tox.py.
 
 VIEW_TEXT = '''
@@ -22,12 +23,13 @@ def onFrameStart(frame):
 		'BPM {:.2f}    master deck {}\\n'
 		'{}  ->  {} in {} beats\\n'
 		'{}  -  {}\\n'
-		'last trigger: {} (deck {})\\n'
+		'last trigger: {} (deck {})   hot cue {} (deck {})\\n'
 		'faders {:.2f} {:.2f} {:.2f} {:.2f}   xf {:.2f}   fx {}'
 	).format(chan('bpm'), int(chan('deck')),
 	         cell('section') or '-', cell('nextsection') or '-', int(chan('beatstonext')),
 	         cell('track') or '-', cell('artist') or '-',
 	         cell('lastsection') or '-', cell('lastdeck') or '-',
+	         cell('lasthotcue') or '-', cell('lasthotcuedeck') or '-',
 	         mix('ch1/fader'), mix('ch2/fader'), mix('ch3/fader'), mix('ch4/fader'), mix('crossfader'),
 	         'on' if mix('beatfx/on') else 'off')
 	return
@@ -50,6 +52,9 @@ def onSectionStart(section, deck):
 def onPhraseStart():
 	_log('phrase')
 
+def onHotCue(deck, letter):
+	_log('hotcue', '{} deck {}'.format(letter, deck))
+
 def onMasterChange(deck):
 	_log('master', deck)
 '''
@@ -65,9 +70,9 @@ def build(where):
 	flash.nodeX, flash.nodeY = 300, 200
 	flash.par.outputresolution = 'custom'
 	flash.par.resolutionw, flash.par.resolutionh = 1280, 720
-	flash.par.colorr.expr = f"min(1, {t}['drop'] + {t}['buildup'] + 0.15 * {t}['beat'])"
+	flash.par.colorr.expr = f"min(1, {t}['drop'] + {t}['buildup'] + {t}['hotcue'] + 0.15 * {t}['beat'])"
 	flash.par.colorg.expr = f"min(1, {t}['drop'] + 0.5 * {t}['buildup'] + 0.15 * {t}['beat'])"
-	flash.par.colorb.expr = f"min(1, {t}['drop'] + {t}['breakdown'] + 0.15 * {t}['beat'])"
+	flash.par.colorb.expr = f"min(1, {t}['drop'] + {t}['breakdown'] + {t}['hotcue'] + 0.15 * {t}['beat'])"
 	text = where.create(textTOP, 'view_text')
 	text.nodeX, text.nodeY = 300, 50
 	text.par.outputresolution = 'custom'

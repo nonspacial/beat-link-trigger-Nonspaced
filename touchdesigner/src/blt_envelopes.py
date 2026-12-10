@@ -3,7 +3,7 @@
 # The times come from blt_osc_callbacks.py; working the envelope out from
 # the time on every cook means no trigger is lost, however the CHOP is used.
 
-NAMES = ['intro', 'verse', 'buildup', 'drop', 'breakdown', 'outro', 'phrase', 'beat', 'bar']
+NAMES = ['intro', 'verse', 'buildup', 'drop', 'breakdown', 'outro', 'phrase', 'beat', 'bar', 'hotcue']
 
 def onSetupParameters(scriptOp):
 	return
