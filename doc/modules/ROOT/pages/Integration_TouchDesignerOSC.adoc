@@ -52,6 +52,7 @@ Flags are sent as `1` or `0`.
 |`/blt/deck/_n_/trigger/hotcue` |int |Sent with `hotcuehit`, for CHOPs. Goes up by one each time.
 |`/blt/deck/_n_/mastertempo` |int |`1` while master tempo (key lock) is on. CDJ-3000X only.
 |`/blt/deck/_n_/keyshift` |float |The KEY SHIFT setting in semitones: `1` one up, `-2` two down, `0` none. CDJ-3000X only.
+|`/blt/deck/_n_/reverse` |int |Which way the deck is playing: `0` forward or stopped, `1` in reverse (REV), `2` in slip reverse (SLIP REV, or REV with slip on). A slip reverse can send `1` for about 60 ms before its `2`. CDJ-3000X; players that don't report it send `0`.
 |`/blt/deck/_n_/jogtouch` |int |`1` while the top of the jog wheel is held in vinyl mode (stopping or scratching the track). CDJ-3000X only.
 |`/blt/master/deck` |int |Player number of the tempo master, `0` when there is none.
 |`/blt/master/bpm` |float |The master deck's tempo, with pitch applied. `0` when there is no master or it has no track.
@@ -71,6 +72,7 @@ They need a player to be tempo master: press btn:[MASTER] (or btn:[BEAT SYNC]) o
 
 |`/blt/master/track` |string, string |Title and artist of the master's track.
 |`/blt/master/playing` |int |`1` while the master deck is playing.
+|`/blt/master/reverse` |int |Which way the master deck is playing, as for `/blt/deck/_n_/reverse`: `0` forward, `1` REV, `2` SLIP REV. `0` when there is no master.
 |`/blt/master/beat` |int |Beat number within the master's track.
 |`/blt/master/phrase` |string |The rekordbox phrase the master is in, for example `high-up-2`.
 |`/blt/master/phraseprogress` |float |How far through that phrase, `0` to `1`.
