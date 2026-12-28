@@ -121,6 +121,29 @@
   [^CdjStatus status]
   (if (= 65535 (.getBpm status)) 0 (.getEffectiveTempo status)))
 
+;; Where a CDJ-3000X's status packet says which way the track is playing,
+;; from the start of the packet.
+(def td-status-flags 0x89)      ; Bit 0x40 is set while playing, in reverse too.
+(def td-status-play-mode 0x9d)  ; Bit 0x02 is set while slip is active.
+(def td-status-direction 0x11f) ; 0x80 in reverse, 0x00 otherwise.
+
+(defn td-reverse
+  "Which way a player is playing, from the bytes of its status packet: 0
+  forward (or stopped), 1 in reverse (REV), 2 in slip reverse (SLIP REV, or
+  REV with slip on). Players whose packets are too short to say send 0.
+
+  The first packet of a slip reverse can still say plain reverse, so a 1
+  may be sent about 60 ms before the 2. It is not held back, because that
+  would make every reverse start late."
+  [^bytes packet]
+  (let [value (fn [offset] (bit-and 0xff (aget packet (int offset))))]
+    (int (cond
+           (<= (alength packet) td-status-direction)          0
+           (zero? (bit-and 0x40 (value td-status-flags)))     0
+           (not= 0x80 (value td-status-direction))            0
+           (zero? (bit-and 0x02 (value td-status-play-mode))) 1
+           :else                                              2))))
+
 (defn td-seconds
   "Microseconds as seconds, for OSC."
   [micros]
@@ -194,6 +217,7 @@
                                   (.getLatestMetadataFor metadata-finder (int player)))
         duration (if metadata (.getDuration metadata) 0)]
     (td-send-changed (str prefix "/playing") (td-flag (.isPlaying status)))
+    (td-send-changed (str prefix "/reverse") (td-reverse (.getPacketBytes status)))
     (td-send-changed (str prefix "/onair") (td-flag (.isOnAir status)))
     (td-send-changed (str prefix "/master") (td-flag (.isTempoMaster status)))
     (td-send-changed (str prefix "/synced") (td-flag (.isSynced status)))
@@ -352,7 +376,7 @@
       (td-send-changed (str "/blt/master/in/" section-name) (td-flag (= section-name section))))))
 
 (defn td-send-master-info
-  "Sends the master deck's tempo, track and whether it is playing."
+  "Sends the master deck's tempo, track, whether it is playing and which way."
   [^CdjStatus status]
   (let [player                  (.getDeviceNumber status)
         ^TrackMetadata metadata (when (.isRunning metadata-finder)
@@ -362,7 +386,8 @@
     (td-send-changed "/blt/master/track"
                      (or (when metadata (.getTitle metadata)) "")
                      (or (when artist (.label ^org.deepsymmetry.beatlink.data.SearchableItem artist)) ""))
-    (td-send-changed "/blt/master/playing" (td-flag (.isPlaying status)))))
+    (td-send-changed "/blt/master/playing" (td-flag (.isPlaying status)))
+    (td-send-changed "/blt/master/reverse" (td-reverse (.getPacketBytes status)))))
 
 (defn td-send-no-master
   "Sends empty master values for when no player is tempo master."
@@ -370,6 +395,7 @@
   (td-send-changed "/blt/master/bpm" (float 0))
   (td-send-changed "/blt/master/track" "" "")
   (td-send-changed "/blt/master/playing" (int 0))
+  (td-send-changed "/blt/master/reverse" (int 0))
   (td-send-master-place 0 0 nil))
 
 (defn td-update-deck

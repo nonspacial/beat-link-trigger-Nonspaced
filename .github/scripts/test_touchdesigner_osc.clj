@@ -51,6 +51,14 @@
     (org.deepsymmetry.cratedigger.pdb.RekordboxAnlz$SongStructureTag.
      (io.kaitai.struct.ByteBufferKaitaiStream. (.array buffer)))))
 
+(defn captured-packets
+  "Reads the status packets captured from a real CDJ-3000X, as byte arrays."
+  []
+  (update-vals (edn/read-string (slurp (java.io.File. (.getParentFile (java.io.File. ^String *file*))
+                                                      "cdj3000x_reverse_packets.edn")))
+               (fn [hex] (byte-array (map (fn [[a b]] (unchecked-byte (Integer/parseInt (str a b) 16)))
+                                          (partition 2 hex))))))
+
 (defn free-udp-port []
   (with-open [socket (java.net.DatagramSocket. 0)]
     (.getLocalPort socket)))
@@ -103,6 +111,7 @@
         messages  (take!)]
     (check "deck state is sent for the player"
            (= {"/blt/deck/2/playing"        [1]
+               "/blt/deck/2/reverse"        [0]
                "/blt/deck/2/onair"          [1]
                "/blt/deck/2/master"         [1]
                "/blt/deck/2/synced"         [0]
@@ -130,7 +139,7 @@
 
     (swap! globals assoc :td-last {})
     (send-deck (status (+ 0x84 0x20 0x08)))
-    (check "everything is sent again after the periodic reset" (= 15 (count (take!)))))
+    (check "everything is sent again after the periodic reset" (= 16 (count (take!)))))
 
   (let [beat (sym 'td-beat)]
     (beat 3 3 true)
@@ -313,6 +322,48 @@
       (check "a jump somewhere without a hot cue names none" (nil? (at 200000 2190)))
       (check "a jump right after loading another track is not a hot cue hit"
              (nil? (some-> (cue-jump 9 [1 3] 102800 1.0 cues 2220) .letter)))))
+
+  ;; Which way a deck plays, from status packets a real CDJ-3000X sent.
+  (let [reverse     (sym 'td-reverse)
+        send-deck   (sym 'td-send-deck)
+        update      (sym 'td-update-deck)
+        packets     (captured-packets)
+        status      (fn [kind]
+                      (org.deepsymmetry.beatlink.CdjStatus.
+                       (java.net.DatagramPacket. (get packets kind) 1152 (java.net.InetAddress/getLoopbackAddress) 50002)))
+        sent        (fn [kind]
+                      (let [status (status kind)]
+                        (send-deck status)
+                        (update status 1 nil false true)
+                        (select-keys (take!) ["/blt/deck/2/playing" "/blt/deck/2/reverse" "/blt/master/reverse"])))
+        rev         (:rev packets)
+        resized     (fn [length] (java.util.Arrays/copyOf ^bytes rev (int length)))]
+    (doseq [[kind expected description] [[:forward               0 "playing forward is 0"]
+                                         [:forward-slip-armed    0 "playing forward with slip on is 0"]
+                                         [:rev                   1 "REV is 1"]
+                                         [:slip-rev              2 "SLIP REV is 2"]
+                                         [:paused                0 "paused is 0"]
+                                         [:slip-rev-first-packet 1 "a SLIP REV whose first packet says REV starts as 1"]
+                                         [:slip-rev-early        2 "a SLIP REV is 2 as soon as slip is active"]
+                                         [:slip-rev-released     0 "a SLIP REV just released is 0"]]]
+      (check (str "from a real CDJ-3000X packet, " description) (= expected (reverse (get packets kind)))))
+    (check "a packet too short to say which way the deck plays is 0"
+           (= [0 0 1] (map (comp reverse resized) [0xd4 0x11f 0x120])))
+    (check "a deck stopped while its direction says reverse is 0"
+           (= 0 (reverse (doto (resized 1152) (aset-byte 0x89 (unchecked-byte 0xac))))))
+    (check "REV is sent for the deck and the master, which are still playing"
+           (= {"/blt/deck/2/playing" [1] "/blt/deck/2/reverse" [1] "/blt/master/reverse" [1]}
+              (do (swap! globals assoc :td-last {}) (sent :rev))))
+    (check "SLIP REV is sent for the deck and the master"
+           (= {"/blt/deck/2/reverse" [2] "/blt/master/reverse" [2]}
+              (select-keys (sent :slip-rev) ["/blt/deck/2/reverse" "/blt/master/reverse"])))
+    (check "reverse is sent as an int32" (instance? Integer (reverse rev)))
+    (check "releasing it sends 0"
+           (= {"/blt/deck/2/reverse" [0] "/blt/master/reverse" [0]}
+              (select-keys (sent :slip-rev-released) ["/blt/deck/2/reverse" "/blt/master/reverse"])))
+    (sent :rev)
+    ((sym 'td-send-no-master))
+    (check "with no master, the master's reverse ends" (= [0] (get (take!) "/blt/master/reverse"))))
 
   ;; Stop the poll loop: its two-second resend would make "unchanged sends nothing" flaky.
   (reset! (:td-running @globals) false)
